@@ -1,0 +1,269 @@
+import { File, Paths } from "expo-file-system";
+import { getAppFolder } from "@/lib/app-folder";
+import { fetch } from "expo/fetch";
+import { create } from "zustand";
+
+export type JobStatus = "starting" | "downloading" | "done" | "error" | "cancelled";
+
+export interface DownloadJob {
+  id: string;
+  appId: string;
+  url: string;
+  fileName: string;
+  status: JobStatus;
+  total: number | null;
+  received: number;
+  /** Bytes per second, averaged over the last second or so. */
+  speed: number;
+  pieces: number;
+  activePieces: number;
+  rangeSupported: boolean;
+  savedUri?: string;
+  error?: string;
+}
+
+export interface DownloadSettings {
+  pieces: number;
+  /** KB/s across all pieces together; 0 is unlimited. */
+  speedLimitKbps: number;
+}
+
+export const MAX_PIECES = 16;
+
+interface JobsState {
+  jobs: DownloadJob[];
+  patch: (id: string, p: Partial<DownloadJob>) => void;
+  add: (job: DownloadJob) => void;
+  remove: (id: string) => void;
+}
+
+export const useDownloads = create<JobsState>((set) => ({
+  jobs: [],
+  patch: (id, p) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...p } : j)) })),
+  add: (job) => set((s) => ({ jobs: [job, ...s.jobs] })),
+  remove: (id) => set((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) })),
+}));
+
+const controllers = new Map<string, AbortController>();
+
+export const cancelDownload = (id: string): void => controllers.get(id)?.abort();
+
+/** Splits [0,total) into n contiguous inclusive byte ranges. */
+export const splitRanges = (total: number, n: number): [number, number][] => {
+  const count = Math.max(1, Math.min(n, total));
+  const size = Math.ceil(total / count);
+  const out: [number, number][] = [];
+  for (let start = 0; start < total; start += size) out.push([start, Math.min(total - 1, start + size - 1)]);
+  return out;
+};
+
+export const safeFileName = (name: string, url: string): string => {
+  const fromUrl = decodeURIComponent(url.split("?")[0].split("/").pop() ?? "");
+  const base = (name || fromUrl || "download").replace(/[^\w.-]+/g, "_");
+  return base.length > 0 ? base : "download";
+};
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+interface Probe {
+  total: number | null;
+  ranges: boolean;
+}
+
+const probe = async (url: string, signal: AbortSignal): Promise<Probe> => {
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal });
+    const cr = res.headers.get("content-range");
+    const total = cr ? Number(cr.split("/")[1]) : Number(res.headers.get("content-length"));
+    try { await res.body?.cancel(); } catch { /* body already closed */ }
+    if (res.status === 206 && Number.isFinite(total) && total > 0) return { total, ranges: true };
+    return { total: Number.isFinite(total) && total > 0 && res.status === 200 ? total : null, ranges: false };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    console.warn("Range probe failed", error);
+    return { total: null, ranges: false };
+  }
+};
+
+/** Starts a download of any file type. Settings are read live so the speed limit can change mid-download. */
+export function startDownload(
+  appId: string,
+  url: string,
+  name: string,
+  getSettings: () => DownloadSettings,
+): string {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const fileName = safeFileName(name, url);
+  const { patch, add } = useDownloads.getState();
+  const ctrl = new AbortController();
+  controllers.set(id, ctrl);
+  add({ id, appId, url, fileName, status: "starting", total: null, received: 0, speed: 0, pieces: 1, activePieces: 0, rangeSupported: false });
+  void run(id, url, fileName, ctrl, getSettings).catch((error) => {
+    console.error("Download failed", error);
+    const message = error instanceof Error && error.message ? error.message : "Download failed";
+    patch(id, { activePieces: 0, speed: 0, ...(ctrl.signal.aborted ? { status: "cancelled" as const } : { status: "error" as const, error: process.env.EXPO_OS === "web" && /failed to fetch|network/i.test(message) ? "The browser blocked this download. Use Open in browser instead." : message }) });
+  }).finally(() => controllers.delete(id));
+  return id;
+}
+
+async function run(id: string, url: string, fileName: string, ctrl: AbortController, getSettings: () => DownloadSettings) {
+  const { patch } = useDownloads.getState();
+  const isWeb = process.env.EXPO_OS === "web";
+  const pr = await probe(url, ctrl.signal);
+  const wanted = Math.max(1, Math.min(MAX_PIECES, Math.floor(getSettings().pieces) || 1));
+  const multi = pr.ranges && pr.total ? splitRanges(pr.total, wanted) : null;
+  const total = pr.total;
+
+  const attempt = async (ranges: [number, number][] | null): Promise<{ received: number; savedUri?: string }> => {
+    // Own controller so a failed piece stops its siblings without looking like a user cancel.
+    const inner = new AbortController();
+    const onUserAbort = () => inner.abort();
+    ctrl.signal.addEventListener("abort", onUserAbort);
+    const count = ranges?.length ?? 1;
+    patch(id, { status: "downloading", total, pieces: count, rangeSupported: !!ranges, activePieces: count, received: 0, speed: 0 });
+
+    let received = 0;
+    let open = count;
+    const startedAt = Date.now();
+    let lastTick = startedAt;
+    let lastBytes = 0;
+    const report = () => {
+      const now = Date.now();
+      if (now - lastTick < 250) return;
+      patch(id, { received, speed: ((received - lastBytes) / (now - lastTick)) * 1000 });
+      lastTick = now;
+      lastBytes = received;
+    };
+    const throttle = async () => {
+      const limit = getSettings().speedLimitKbps;
+      if (!(limit > 0)) return;
+      const due = (received / (limit * 1024)) * 1000;
+      const wait = due - (Date.now() - startedAt);
+      if (wait > 5) await sleep(Math.min(wait, 2000));
+    };
+
+    let handle: ReturnType<File["open"]> | null = null;
+    let target: File | null = null;
+    const webChunks: Uint8Array[][] = [];
+    try {
+      if (!isWeb) {
+        target = new File(getAppFolder(), fileName);
+        if (target.exists) target.delete();
+        target.create();
+        handle = target.open();
+      }
+
+      const pull = async (index: number, range: [number, number] | null) => {
+        const res = await fetch(url, { headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}, signal: inner.signal });
+        if (!res.ok) throw new Error(`Server answered ${res.status}`);
+        if (range && res.status !== 206) throw new Error("Server ignored the byte range");
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error("Streaming is not available here");
+        let pos = range ? range[0] : 0;
+        if (isWeb) webChunks[index] = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          if (handle) {
+            handle.offset = pos;
+            handle.writeBytes(value);
+          } else {
+            webChunks[index].push(value);
+          }
+          pos += value.length;
+          received += value.length;
+          report();
+          await throttle();
+        }
+        if (range && pos !== range[1] + 1) throw new Error("Download ended early");
+        open -= 1;
+        patch(id, { activePieces: open });
+      };
+
+      try {
+        await Promise.all((ranges ?? [null]).map((r, i) => pull(i, r)));
+      } catch (error) {
+        inner.abort();
+        throw error;
+      }
+      if (received === 0) throw new Error("The server sent an empty file");
+      try { handle?.close(); } catch (e) { console.warn("Close failed", e); }
+      handle = null;
+      let savedUri: string | undefined = target?.uri;
+      if (isWeb) savedUri = URL.createObjectURL(new Blob(webChunks.flat() as BlobPart[]));
+      return { received, savedUri };
+    } catch (error) {
+      try { handle?.close(); } catch (e) { console.warn("Close failed", e); }
+      try { if (target?.exists) target.delete(); } catch (e) { console.warn("Cleanup failed", e); }
+      throw error;
+    } finally {
+      ctrl.signal.removeEventListener("abort", onUserAbort);
+    }
+  };
+
+  let result: { received: number; savedUri?: string };
+  try {
+    result = await attempt(multi);
+  } catch (error) {
+    if (ctrl.signal.aborted || !multi) throw error;
+    console.warn("Piece download failed, retrying as one piece", error);
+    result = await attempt(null);
+  }
+  patch(id, { status: "done", received: result.received, total: total ?? result.received, speed: 0, activePieces: 0, savedUri: result.savedUri });
+}
+
+/** Web: saves a finished blob through the browser's download. Native: opens the share sheet for the saved file. */
+export async function saveOrShareDownload(uri: string, fileName: string): Promise<string> {
+  if (process.env.EXPO_OS === "web") {
+    const a = document.createElement("a");
+    a.href = uri;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return "Saved to your browser's downloads.";
+  }
+  const Sharing = await import("expo-sharing");
+  if (!(await Sharing.isAvailableAsync())) return "Saved in the GitStore folder of the Files app.";
+  const fileUri = /^[a-z][a-z0-9+.-]*:\/\//i.test(uri) ? uri : `file://${uri}`;
+  const source = new File(fileUri);
+  if (!source.exists) throw new Error("The file is no longer on this device. Download it again.");
+  // Share a copy from the cache: the share sheet reads it reliably, unlike the shared Files folder.
+  let shareUri = source.uri;
+  try {
+    const copy = new File(Paths.cache, fileName);
+    if (copy.exists) copy.delete();
+    source.copy(copy);
+    shareUri = copy.uri;
+  } catch (e) {
+    console.warn("Could not stage file for sharing", e);
+  }
+  await Sharing.shareAsync(shareUri, { dialogTitle: `Share ${fileName}`, mimeType: "application/octet-stream", UTI: "public.data" });
+  return "";
+}
+
+/** Deletes the downloaded file (if still present) and removes its entry from the list. */
+export function deleteDownload(id: string): void {
+  const job = useDownloads.getState().jobs.find((j) => j.id === id);
+  if (job?.savedUri) {
+    if (process.env.EXPO_OS === "web") {
+      try { URL.revokeObjectURL(job.savedUri); } catch (e) { console.warn("Revoke failed", e); }
+    } else {
+      try {
+        const f = new File(job.savedUri);
+        if (f.exists) f.delete();
+      } catch (e) {
+        console.warn("Delete file failed", e);
+        throw new Error("Could not delete the file from storage.");
+      }
+    }
+  }
+  useDownloads.getState().remove(id);
+}
+
+export const formatBytes = (n: number): string => {
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${Math.round(n)} B`;
+};

@@ -1,0 +1,156 @@
+{
+  "parts": [
+    {
+      "name": "Scan page limit and file types",
+      "state": "try_it",
+      "detail": "Search and Scanner tabs list the file types to scan, each with a remove button, plus quick-add chips and a box to add any custom extension; the choice is saved and used by searches and scans."
+    },
+    {
+      "name": "Remove cards from the catalog",
+      "state": "works",
+      "flow": "flow-28796536fd55",
+      "ran": "The check removed Delta Emulator from the catalog, confirmed it, and it stayed gone after reloading.",
+      "detail": "A trash button on app rows, search results and the app page removes a card after you confirm, and it stays removed."
+    },
+    {
+      "name": "Open with (choose an app)",
+      "state": "try_it",
+      "detail": "The GET sheet lets you open a file with the built-in downloader, AltStore, SideStore, TrollStore, your own URL scheme or the browser, and remember the choice for one app or all apps. FlareStore is gone. Opening other apps works on a phone with them installed."
+    },
+    {
+      "name": "GitHub links",
+      "state": "try_it",
+      "detail": "The GET sheet and the app page open the GitHub repository and the release page."
+    },
+    {
+      "name": "Built-in downloader",
+      "state": "try_it",
+      "detail": "Downloads any file type in 1 to 16 pieces at once with an optional speed limit in KB/s, showing progress, active pieces and speed. Pieces need a server that supports byte ranges; otherwise it uses one piece. Try it with a real release on your phone."
+    },
+    {
+      "name": "Suggested searches add, remove, export and import",
+      "state": "try_it",
+      "detail": "On the Search tab you can add a keyword, remove your own chips with the x, and export or import the list as a .txt file; saved on the device. Adding and removing ran in the check; the .txt file export and import still need a try on your device."
+    },
+    {
+      "name": "Full app backup and restore",
+      "state": "try_it",
+      "detail": "Backup & Restore (Whole App) on the Scanner tab has History and Archived (removed) apps switches with counts; export and restore include or skip each, and try it by exporting a file and restoring it."
+    },
+    {
+      "name": "Pages to scan automatically",
+      "state": "try_it",
+      "detail": "Type any number of pages, or tap All pages for no limit, and the automatic search scan uses it; the manual Load Next Page pager still stops at 67 because GitHub returns at most about 1,000 results."
+    },
+    {
+      "name": "GitHub sign-in browser",
+      "state": "try_it",
+      "detail": "When GitHub asks for a login, 2FA or a code, 'Sign in on GitHub' (Scanner banner or token sheet) opens GitHub's login in an in-app browser that keeps its cookies, and the GitHub page viewer shares them. It can only be tried on a phone; the web preview just offers to open GitHub in a browser tab."
+    },
+    {
+      "name": "Use the GitHub sign-in for the app's own GitHub requests",
+      "state": "try_it",
+      "detail": "Once you sign in to GitHub in the in-app browser and save the account, the app's page searches, repo scans and update checks use that sign-in alongside your access token. Try it on the phone."
+    },
+    {
+      "name": "Saved logins (GitHub, Google, Apple, other)",
+      "state": "works",
+      "detail": "Pick GitHub, Google, Apple or any other login page, open its sign-in browser, then save the account to a list kept on the device and shown in the token sheet and the sign-in sheet.",
+      "flow": "flow-5c837d4a4ff5",
+      "ran": "The check saved a Google login, and it showed as active in Saved logins, also after a reload."
+    },
+    {
+      "name": "Switch and remove saved logins",
+      "state": "try_it",
+      "detail": "Use switches to a saved account and the bin removes it; a check saved an Apple account and showed it as active, but the remove step was not confirmed, so try it on your device."
+    },
+    {
+      "name": "Saved login session cookies",
+      "state": "try_it",
+      "detail": "Signing in inside the in-app browser keeps the site's cookies on the phone, but a saved login only remembers the account name and page; use it on a phone to check the session stays signed in."
+    },
+    {
+      "name": "Switching between signed-in accounts",
+      "state": "try_it",
+      "detail": "Choosing a saved login swaps the browser and app to that account's saved session, so you don't sign in again. Each account's session is saved when you save it or press Done. Try it on the phone."
+    },
+    {
+      "name": "GitStore folder in the Files app",
+      "state": "works",
+      "flow": "flow-3f6895ef6409",
+      "ran": "The check exported a full backup and saw the confirmation plus the GitStore folder path for the Files app.",
+      "detail": "Downloads, backups and exports are saved into a GitStore folder that the iPhone Files app shows under On My iPhone, and the folder location is shown next to the downloader and backup controls; seeing the folder in Files needs an installed build on your iPhone."
+    },
+    {
+      "name": "Deep Scan goes deeper",
+      "state": "try_it",
+      "detail": "Deep Scan covers up to 12 topics, 30 repositories per page and up to 100 releases per repository, set by Scan Depth. GitHub refused many requests without an access token in the preview, so add a token on the Scanner tab and try it."
+    },
+    {
+      "name": "Scan depth options",
+      "state": "try_it",
+      "detail": "The Scanner tab has Quick, Standard, Deep and Exhaustive presets plus editable topics, pages per topic and releases per repo, saved on the device and used by Deep Scan. The controls showed and kept their values after a reload, but GitHub refused the live scan without an access token, so run one with a token on your phone."
+    },
+    {
+      "name": "Files hidden in release notes and older releases",
+      "state": "try_it",
+      "detail": "Scans now also look for direct .ipa (or your chosen file type) links written in release notes, and read older releases and pre-releases up to your releases-per-repo depth; linked files need a size from the server to be added. Needs a real GitHub scan to see on your phone."
+    },
+    {
+      "name": "Faster scans",
+      "state": "try_it",
+      "detail": "Deep Scan now saves results once per page of repositories and reads six at a time, which should cut lag while scanning; try it on your phone."
+    },
+    {
+      "name": "Make the app work faster, it lags",
+      "state": "try_it",
+      "detail": "Lists and cards on Today, Apps, Search, Scanner, Updates and app pages now redraw only when their own data changes. Feel the difference on the phone."
+    },
+    {
+      "name": "Search my cards",
+      "state": "try_it",
+      "detail": "A search bar at the top of the Apps tab filters your saved cards instantly by title, developer/repo, category or description; tap a result to open its page, or use GET / remove."
+    },
+    {
+      "name": "Translate app description",
+      "state": "works",
+      "detail": "A Translate button under the description on an app's page translates it into the phone's language with the built-in AI, with a loading state, Retry on failure and Show Original to switch back.",
+      "flow": "flow-9e0b3d0ddc1e",
+      "ran": "The check translated the UTM description and saw the translated text with a Show Original option."
+    },
+    {
+      "name": "Choose translation language",
+      "state": "works",
+      "detail": "A language picker on the app page chooses what descriptions and What's New release notes are translated into, and What's New has its own Translate / Show Original button; translations run on the live AI service, so try it on an app page.",
+      "flow": "flow-95b8c0cc0789",
+      "ran": "The check picked Spanish and translated both the description and What's New notes."
+    },
+    {
+      "name": "App icons from repository files",
+      "state": "try_it",
+      "detail": "Scanning a repository also reads its icon from app.json, an AppIcon app-icon set or Info.plist, and refreshing the catalog gives apps without a repository icon the one found; try it with a repo that keeps its icon only there."
+    },
+    {
+      "name": "Monitored topics import and export",
+      "state": "try_it",
+      "detail": "Scanner tab's Monitored Topics has an Import / Export button: export saves the topics as a .txt file (one per line) or copies them, and import reads a .txt file or pasted text and merges or replaces your topics, kept on the phone. Importing pasted text worked in the preview; the file picker and share sheet are tried on the phone."
+    },
+    {
+      "name": "Top cards: remove and add favorites",
+      "state": "works",
+      "flow": "flow-67b25b8e3f8d",
+      "ran": "The check removed a top card on the Apps tab, picked it again from Add Favorite, and it came back.",
+      "detail": "Each top card has a close button; Add Favorite lets you pick any catalog card to show first, and Reset restores the defaults."
+    },
+    {
+      "name": "App Store and IPA links from scans",
+      "state": "try_it",
+      "detail": "Scans collect App Store, AltStore, SideStore and direct .ipa links found in release notes, descriptions and repo pages, and the app page lists them as openable links. Needs a live GitHub scan on the phone to see."
+    },
+    {
+      "name": "IPA links as their own catalog cards",
+      "state": "not_built",
+      "detail": "Found App Store and IPA links are listed on the app's page, but they do not yet create separate cards in the catalog."
+    }
+  ]
+}
