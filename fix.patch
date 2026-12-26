@@ -1,0 +1,170 @@
+--- a/store/useAppStore.ts
++++ b/store/useAppStore.ts
+@@ -903 +902,0 @@
+-        const filter = get().fileTypeFilter;
+@@ -908,2 +907,3 @@
+-        const count = filterValidItems(eligible, filter).valid.length;
+-        set((s) => mergeScan(s, eligible, forceAdd, s.targetCategory, filter));
++        const count = filterValidItems(eligible).valid.length;
++        // Auto-add saves cards for every selected scan type; the Search type filter only limits the visible list.
++        set((s) => mergeScan(s, eligible, forceAdd, s.targetCategory));
+--- a/lib/file-types.ts
++++ b/lib/file-types.ts
+@@ -53 +53 @@
+-export const matchesFilter = (r: IpaRelease, filter: FileTypeFilter): boolean => (filter === "all" ? enabledTypes.includes(releaseFileType(r)) : releaseFileType(r) === filter);
++export const matchesFilter = (r: IpaRelease, filter: FileTypeFilter): boolean => (filter === "all" ? true : releaseFileType(r) === filter);
+--- a/components/file-type-badge.tsx
++++ b/components/file-type-badge.tsx
+@@ -6,2 +6,2 @@
+-/** Small coloured pill naming a package kind: IPA, DEB or DYLIB. */
+-export function FileTypeBadge({ type }: { type: FileType }) {
++/** Small coloured pill naming a package kind: IPA, DEB, DYLIB, TIPA or any custom type. */
++export function FileTypeBadge({ type, onDark }: { type: FileType; onDark?: boolean }) {
+@@ -10,2 +10,2 @@
+-    <View style={[styles.badge, { backgroundColor: m.tint }]} accessibilityLabel={`${m.label} file`}>
+-      <Text style={[styles.text, { color: m.color }]}>{m.label}</Text>
++    <View style={[styles.badge, { backgroundColor: onDark ? "rgba(255,255,255,0.22)" : m.tint }]} accessibilityLabel={`${m.label} file`}>
++      <Text style={[styles.text, { color: onDark ? "#fff" : m.color }]}>{m.label}</Text>
+--- a/components/ui.tsx
++++ b/components/ui.tsx
+@@ -8,0 +9 @@
++import { FileTypeBadge } from "@/components/file-type-badge";
+@@ -12 +13 @@
+-import type { IndexedApp } from "@/store/types";
++import type { FileType, IndexedApp } from "@/store/types";
+@@ -65 +66 @@
+-export function MetaRow({ app, size, version, dark }: { app: IndexedApp; size?: string; version?: string; dark?: boolean }) {
++export function MetaRow({ app, size, version, dark, fileType }: { app: IndexedApp; size?: string; version?: string; dark?: boolean; fileType?: FileType }) {
+@@ -71,0 +73 @@
++      {fileType ? <FileTypeBadge type={fileType} onDark={dark} /> : null}
+@@ -115,2 +117,2 @@
+-  app, size, version, onGet, onGetApp, rank, subtitle, divider,
+-}: { app: IndexedApp; size?: string; version?: string; onGet?: () => void; onGetApp?: (id: string) => void; rank?: number; subtitle?: string; divider?: boolean }) {
++  app, size, version, fileType, onGet, onGetApp, rank, subtitle, divider,
++}: { app: IndexedApp; size?: string; version?: string; fileType?: FileType; onGet?: () => void; onGetApp?: (id: string) => void; rank?: number; subtitle?: string; divider?: boolean }) {
+@@ -137 +139 @@
+-          <MetaRow app={app} size={size} version={version} />
++          <MetaRow app={app} size={size} version={version} fileType={fileType} />
+@@ -313 +315 @@
+-            {value && needsAutoAdd ? "Turn on Auto-Add to Catalog for the crawl to run" : "Automatically scan next GitHub pages (Page 1, 2, 3...) and auto-add found IPAs/releases to catalog"}
++            {value && needsAutoAdd ? "Turn on Auto-Add to Catalog for the crawl to run" : "Automatically scan next GitHub pages (Page 1, 2, 3...) and auto-add found files to catalog"}
+@@ -359 +361 @@
+-        <Text style={styles.autoAddSub}>{value ? "Found IPAs become cards automatically" : "Found IPAs are listed but not added"}</Text>
++        <Text style={styles.autoAddSub}>{value ? "Found files become cards automatically" : "Found files are listed but not added"}</Text>
+--- a/app/(tabs)/apps.tsx
++++ b/app/(tabs)/apps.tsx
+@@ -7,0 +8,2 @@
++import { FileTypeBadge } from "@/components/file-type-badge";
++import { releaseFileType } from "@/lib/file-types";
+@@ -42 +44 @@
+-const FeatureCard = memo(function FeatureCard({ item: { app }, onOpen, onGet, onRemove }: CardProps) {
++const FeatureCard = memo(function FeatureCard({ item: { app, release }, onOpen, onGet, onRemove }: CardProps) {
+@@ -49 +51,4 @@
+-        <Text style={styles.featureKicker} numberOfLines={1}>{app.category.toUpperCase()}</Text>
++        <View style={styles.featureTop}>
++          <Text style={styles.featureKicker} numberOfLines={1}>{app.category.toUpperCase()}</Text>
++          {release ? <FileTypeBadge type={releaseFileType(release)} onDark /> : null}
++        </View>
+@@ -73,0 +79 @@
++        {release ? <FileTypeBadge type={releaseFileType(release)} /> : null}
+@@ -169 +175 @@
+-                <AppRow key={app.id} app={app} size={release?.fileSizeFormatted} divider={i < matches.length - 1} onGetApp={openSideload} />
++                <AppRow key={app.id} app={app} size={release?.fileSizeFormatted} fileType={release ? releaseFileType(release) : undefined} divider={i < matches.length - 1} onGetApp={openSideload} />
+@@ -199 +205 @@
+-            <AppRow key={app.id} app={app} rank={i + 1} size={release?.fileSizeFormatted} divider={i < chart.length - 1} onGetApp={openSideload} />
++            <AppRow key={app.id} app={app} rank={i + 1} size={release?.fileSizeFormatted} fileType={release ? releaseFileType(release) : undefined} divider={i < chart.length - 1} onGetApp={openSideload} />
+@@ -262 +268,2 @@
+-  featureKicker: { fontFamily: Fonts.bold, fontSize: 11, letterSpacing: 0.6, color: "rgba(255,255,255,0.8)" },
++  featureTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
++  featureKicker: { flexShrink: 1, fontFamily: Fonts.bold, fontSize: 11, letterSpacing: 0.6, color: "rgba(255,255,255,0.8)" },
+--- a/app/(tabs)/index.tsx
++++ b/app/(tabs)/index.tsx
+@@ -8,0 +9,2 @@
++import { FileTypeBadge } from "@/components/file-type-badge";
++import { releaseFileType } from "@/lib/file-types";
+@@ -70 +72 @@
+-          <Text style={styles.badgeText}>{formatNumber(catalog.length)} IPAs Indexed</Text>
++          <Text style={styles.badgeText}>{formatNumber(catalog.length)} Files Indexed</Text>
+@@ -95 +97 @@
+-            <MetaRow app={hero.app} size={hero.release.fileSizeFormatted} version={hero.release.versionTag} dark />
++            <MetaRow app={hero.app} size={hero.release.fileSizeFormatted} version={hero.release.versionTag} fileType={releaseFileType(hero.release)} dark />
+@@ -108,0 +111 @@
++              fileType={u.release ? releaseFileType(u.release) : undefined}
+@@ -124,0 +128 @@
++              fileType={u.release ? releaseFileType(u.release) : undefined}
+@@ -141,0 +146 @@
++              {spot.release ? <View style={{ marginVertical: 4 }}><FileTypeBadge type={releaseFileType(spot.release)} onDark /></View> : null}
+--- a/app/(tabs)/updates.tsx
++++ b/app/(tabs)/updates.tsx
+@@ -7,0 +8,2 @@
++import { FileTypeBadge } from "@/components/file-type-badge";
++import { releaseFileType } from "@/lib/file-types";
+@@ -63,0 +66 @@
++            {e.release ? <View style={{ marginVertical: 3 }}><FileTypeBadge type={releaseFileType(e.release)} /></View> : null}
+@@ -119 +122 @@
+-      if (scanned === 0) setNotice("All IPAs have already been scanned recently (Up to date).");
++      if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
+@@ -159 +162 @@
+-          <Text style={styles.progressText} selectable>Scanning {Math.min(progress.done + 1, progress.total)} of {progress.total} found IPAs for updates…</Text>
++          <Text style={styles.progressText} selectable>Scanning {Math.min(progress.done + 1, progress.total)} of {progress.total} tracked apps for updates…</Text>
+--- a/app/(tabs)/search.tsx
++++ b/app/(tabs)/search.tsx
+@@ -232 +232 @@
+-        if (!ctl.cancelled) setCrawlNote(`${reason} · ${added.size} IPA${added.size === 1 ? "" : "s"} added`);
++        if (!ctl.cancelled) setCrawlNote(`${reason} · ${added.size} file${added.size === 1 ? "" : "s"} added`);
+@@ -350 +350 @@
+-  const ipaWord = (n: number) => `${n} IPA${n === 1 ? "" : "s"}`;
++  const fileWord = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+@@ -359 +359 @@
+-    return `Page ${manual.page} loaded · ${ipaWord(manualRes.appIds.length)} found, auto-added to cards${skipNote}${already}${tail}`;
++    return `Page ${manual.page} loaded · ${fileWord(manualRes.appIds.length)} found, auto-added to cards${skipNote}${already}${tail}`;
+@@ -362 +362 @@
+-    ? `Automating Search · Scanning Page ${crawl.page}${Number.isFinite(crawl.max) ? ` of ${crawl.max}` : " · all pages"}${crawl.wait ? ` · waiting ${crawl.wait}s` : "..."} (${crawl.added} IPA${crawl.added === 1 ? "" : "s"} added so far)`
++    ? `Automating Search · Scanning Page ${crawl.page}${Number.isFinite(crawl.max) ? ` of ${crawl.max}` : " · all pages"}${crawl.wait ? ` · waiting ${crawl.wait}s` : "..."} (${crawl.added} file${crawl.added === 1 ? "" : "s"} added so far)`
+@@ -368 +368 @@
+-    ? `Scanning page ${progress?.page ?? 1}… Found ${progress?.found ?? 0} IPA${progress?.found === 1 ? "" : "s"}`
++    ? `Scanning page ${progress?.page ?? 1}… Found ${progress?.found ?? 0} file${progress?.found === 1 ? "" : "s"}`
+@@ -370 +370 @@
+-      ? `Scan complete · ${progress.scanned} repos checked · ${progress.found} IPA${progress.found === 1 ? "" : "s"} ${autoAdd ? "auto-added to catalog" : "found"}${skipNote}${progress.skippedAlreadyScannedCount > 0 ? ` · ${progress.skippedAlreadyScannedCount} already scanned & skipped` : ""}`
++      ? `Scan complete · ${progress.scanned} repos checked · ${progress.found} file${progress.found === 1 ? "" : "s"} ${autoAdd ? "auto-added to catalog" : "found"}${skipNote}${progress.skippedAlreadyScannedCount > 0 ? ` · ${progress.skippedAlreadyScannedCount} already scanned & skipped` : ""}`
+--- a/app/(tabs)/scanner.tsx
++++ b/app/(tabs)/scanner.tsx
+@@ -112 +112 @@
+-      setStatus(`topic:${topic} scanned: ${n} repositor${n === 1 ? "y" : "ies"} with .ipa, .deb or .dylib releases${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no .ipa/.deb/.dylib or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
++      setStatus(`topic:${topic} scanned: ${n} repositor${n === 1 ? "y" : "ies"} with matching release files${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no matching file or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
+@@ -187 +187 @@
+-      setDupMsg(n > 0 ? `Cleaned index: removed ${n} duplicate or invalid card${n === 1 ? "" : "s"} (no .ipa/.deb/.dylib or unknown size)` : "Scan index is clean: no duplicates or entries without a valid .ipa");
++      setDupMsg(n > 0 ? `Cleaned index: removed ${n} duplicate or invalid card${n === 1 ? "" : "s"} (no matching file or unknown size)` : "Scan index is clean: no duplicates or entries without a valid release file");
+@@ -296 +296 @@
+-      setStatus(`Deep scan complete: ${n} repositor${n === 1 ? "y" : "ies"} with .ipa, .deb or .dylib releases${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no .ipa/.deb/.dylib or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
++      setStatus(`Deep scan complete: ${n} repositor${n === 1 ? "y" : "ies"} with matching release files${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no matching file or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
+@@ -311 +311 @@
+-            <Text style={styles.statLabel}>IPAs Indexed</Text>
++            <Text style={styles.statLabel}>Files Indexed</Text>
+@@ -320 +320 @@
+-        {skippedCount > 0 ? <Text style={styles.feedSub} selectable>Skipped {formatNumber(skippedCount)} repo{skippedCount === 1 ? "" : "s"} without a .ipa release or known file size</Text> : null}
++        {skippedCount > 0 ? <Text style={styles.feedSub} selectable>Skipped {formatNumber(skippedCount)} repo{skippedCount === 1 ? "" : "s"} without a matching release file or known file size</Text> : null}
+@@ -478 +478 @@
+-        <Card><EmptyState icon="radio-outline" title="Nothing discovered yet" message="Scan a repository or run a deep scan to list releases with attached .ipa, .deb or .dylib files." /></Card>
++        <Card><EmptyState icon="radio-outline" title="Nothing discovered yet" message="Scan a repository or run a deep scan to list releases with your selected file types, such as .ipa, .deb or .dylib." /></Card>
+--- a/app/app/[id].tsx
++++ b/app/app/[id].tsx
+@@ -291 +291 @@
+-            <Text style={styles.sub}>No .ipa, .deb or .dylib release has been indexed for this repository yet.</Text>
++            <Text style={styles.sub}>No matching release file has been indexed for this repository yet.</Text>
+--- a/components/github-viewer.tsx
++++ b/components/github-viewer.tsx
+@@ -98 +98 @@
+-            Auto-Add Active: {added.length} IPA{added.length === 1 ? "" : "s"} added to cards · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no .ipa / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}
++            Auto-Add Active: {added.length} file{added.length === 1 ? "" : "s"} added to cards · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no matching file / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}
+--- a/components/github-viewer.web.tsx
++++ b/components/github-viewer.web.tsx
+@@ -103 +103 @@
+-          setNotice(`Skipped ${repo}: no .ipa release with a known file size.`);
++          setNotice(`Skipped ${repo}: no matching release file with a known file size.`);
+@@ -135 +135 @@
+-          <Text style={styles.text}>Auto-Add Active · {added.length} IPA{added.length === 1 ? "" : "s"} added · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no .ipa / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}</Text>
++          <Text style={styles.text}>Auto-Add Active · {added.length} file{added.length === 1 ? "" : "s"} added · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no matching file / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}</Text>
+@@ -165 +165 @@
+-          {!loading && catalogRepos.length === 0 && repos.length === 0 ? <Text style={styles.warn}>No matching IPAs found for “{query}”. Try another keyword.</Text> : null}
++          {!loading && catalogRepos.length === 0 && repos.length === 0 ? <Text style={styles.warn}>No matching files found for “{query}”. Try another keyword.</Text> : null}

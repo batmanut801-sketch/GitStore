@@ -1,0 +1,180 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create or update'
+        required: false
+        default: 'ipa-1'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-unsigned-ipa.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-unsigned-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply pending source fix
+        if: ${{ hashFiles('fix.patch') != '' }}
+        run: |
+          set -euo pipefail
+          git apply --unidiff-zero --whitespace=nowarn fix.patch
+          rm -f fix.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Auto-add every selected file type and show file type badges on cards"
+            git push origin HEAD:main
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Select newest Xcode 26
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          XCODE_APP="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 26 found; using default Xcode"
+          else
+            echo "Using $XCODE_APP"
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Set iOS bundle identifier
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            cfg.expo.ios = cfg.expo.ios || {};
+            if (!cfg.expo.ios.bundleIdentifier) cfg.expo.ios.bundleIdentifier = "com.webrap.gitstore";
+            cfg.expo.ios.buildNumber = "1";
+            fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
+          '
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+        env:
+          CI: "1"
+
+      - name: Prebuild iOS project
+        run: bunx expo prebuild --platform ios --clean --no-install
+        env:
+          CI: "1"
+          EXPO_NO_TELEMETRY: "1"
+
+      - name: Install CocoaPods dependencies
+        run: |
+          set -euo pipefail
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          cd ios
+          pod install
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          cd ios
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Workspace: $WORKSPACE"
+          echo "Scheme: $SCHEME"
+          xcodebuild -list -workspace "$WORKSPACE"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY= \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app product found"
+            find ios/build/Build/Products -maxdepth 3 || true
+            exit 1
+          fi
+          echo "App: $APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist"
+          rm -rf Payload GitStore.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          find Payload -type d -name _CodeSignature -prune -exec rm -rf {} +
+          zip -qry GitStore.ipa Payload
+          ls -lh GitStore.ipa
+          unzip -l GitStore.ipa | sed -n '1,20p'
+
+      - name: Verify binary is arm64 and unsigned
+        run: |
+          set -euo pipefail
+          rm -rf verify && mkdir verify
+          unzip -q GitStore.ipa -d verify
+          BIN="$(find verify/Payload -maxdepth 2 -type f -perm +111 -not -name '*.dylib' | head -n 1)"
+          echo "Binary: $BIN"
+          test -f "$BIN"
+          lipo -info "$BIN"
+          lipo -archs "$BIN" | grep -qw arm64
+          if codesign -dv "$BIN" 2>&1 | grep -q "not signed"; then
+            echo "Binary is unsigned: OK"
+          else
+            codesign -dv "$BIN" 2>&1 || true
+          fi
+          rm -rf verify
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitStore-unsigned-ipa
+          path: GitStore.ipa
+          if-no-files-found: error
+
+      - name: Upload GitStore.ipa to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || 'ipa-1' }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" GitStore.ipa --clobber
+          else
+            gh release create "$TAG" GitStore.ipa \
+              --target "${{ github.sha }}" \
+              --title "GitStore $TAG (unsigned)" \
+              --notes "Unsigned arm64 iOS build of GitStore. Download GitStore.ipa and sign it with your own signer before installing."
+          fi
+          gh release view "$TAG" --json tagName,assets,url
