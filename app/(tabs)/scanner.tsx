@@ -109,7 +109,7 @@ export default function ScannerScreen() {
       const n = await scanTopic(topic);
       const skipped = useAppStore.getState().skippedCount - before;
       const seen = useAppStore.getState().historySkipped;
-      setStatus(`topic:${topic} scanned: ${n} repositor${n === 1 ? "y" : "ies"} with .ipa, .deb or .dylib releases${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no .ipa/.deb/.dylib or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
+      setStatus(`topic:${topic} scanned: ${n} repositor${n === 1 ? "y" : "ies"} with matching release files${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no matching file or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
     } catch (e) {
       logGithubError("Topic scan error", e);
     } finally {
@@ -184,7 +184,7 @@ export default function ScannerScreen() {
   const onRemoveDuplicates = useCallback(() => {
     try {
       const n = removeDuplicates();
-      setDupMsg(n > 0 ? `Cleaned index: removed ${n} duplicate or invalid card${n === 1 ? "" : "s"} (no .ipa/.deb/.dylib or unknown size)` : "Scan index is clean: no duplicates or entries without a valid .ipa");
+      setDupMsg(n > 0 ? `Cleaned index: removed ${n} duplicate or invalid card${n === 1 ? "" : "s"} (no matching file or unknown size)` : "Scan index is clean: no duplicates or entries without a valid release file");
     } catch (e) {
       console.warn("Remove duplicates failed", e);
       setDupMsg("Could not remove duplicates. Try again.");
@@ -293,7 +293,7 @@ export default function ScannerScreen() {
       const n = await deepScan();
       const skipped = useAppStore.getState().skippedCount - before;
       const seen = useAppStore.getState().historySkipped;
-      setStatus(`Deep scan complete: ${n} repositor${n === 1 ? "y" : "ies"} with .ipa, .deb or .dylib releases${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no .ipa/.deb/.dylib or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
+      setStatus(`Deep scan complete: ${n} repositor${n === 1 ? "y" : "ies"} with matching release files${autoAdd ? " · auto-added to catalog" : ""}${skipped > 0 ? ` · ${skipped} skipped (no matching file or unknown size)` : ""}${seen > 0 ? ` · ${seen} already scanned & skipped` : ""}.`);
     } catch (e) {
       logGithubError("Deep scan error", e);
     }
@@ -308,7 +308,7 @@ export default function ScannerScreen() {
         <View style={styles.stats}>
           <View style={styles.stat}>
             <Text style={styles.statNum}>{formatNumber(indexed)}</Text>
-            <Text style={styles.statLabel}>IPAs Indexed</Text>
+            <Text style={styles.statLabel}>Files Indexed</Text>
           </View>
           <View style={styles.statDiv} />
           <View style={styles.stat}>
@@ -317,7 +317,7 @@ export default function ScannerScreen() {
           </View>
         </View>
         <Text style={styles.sync}>{scanner.isScanning ? "Scanning GitHub…" : `Last sync: ${timeAgo(scanner.lastScanAt)}`}</Text>
-        {skippedCount > 0 ? <Text style={styles.feedSub} selectable>Skipped {formatNumber(skippedCount)} repo{skippedCount === 1 ? "" : "s"} without a .ipa release or known file size</Text> : null}
+        {skippedCount > 0 ? <Text style={styles.feedSub} selectable>Skipped {formatNumber(skippedCount)} repo{skippedCount === 1 ? "" : "s"} without a matching release file or known file size</Text> : null}
         <Pressable onPress={onDeep} disabled={scanner.isScanning} accessibilityRole="button" style={[styles.primary, scanner.isScanning && { opacity: 0.6 }]}>
           {scanner.isScanning ? <ActivityIndicator color="#fff" /> : <Ionicons name="scan" size={18} color="#fff" />}
           <Text style={styles.primaryText} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{scanner.isScanning ? "Scanning…" : "Deep Scan GitHub"}</Text>
@@ -475,7 +475,7 @@ export default function ScannerScreen() {
 
       <SectionHeader title="Discovered Releases" />
       {feedRows.length === 0 ? (
-        <Card><EmptyState icon="radio-outline" title="Nothing discovered yet" message="Scan a repository or run a deep scan to list releases with attached .ipa, .deb or .dylib files." /></Card>
+        <Card><EmptyState icon="radio-outline" title="Nothing discovered yet" message="Scan a repository or run a deep scan to list releases with your selected file types, such as .ipa, .deb or .dylib." /></Card>
       ) : (
         feedRows.map(({ r, app }) => (
           <DiscoveredCard key={r.id} r={r} app={app} onOpen={openApp} onGet={openSideload} onSource={openSource} onToggle={toggleCatalog} />

@@ -6,10 +6,11 @@ import { memo, type ReactNode, useCallback, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
+import { FileTypeBadge } from "@/components/file-type-badge";
 import { formatCount } from "@/lib/format";
 import { metaFor } from "@/lib/categories";
 import { useAppStore } from "@/store/useAppStore";
-import type { IndexedApp } from "@/store/types";
+import type { FileType, IndexedApp } from "@/store/types";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -62,13 +63,14 @@ export const GetButton = memo(function GetButton({ label = "GET", onPress, light
   );
 });
 
-export function MetaRow({ app, size, version, dark }: { app: IndexedApp; size?: string; version?: string; dark?: boolean }) {
+export function MetaRow({ app, size, version, dark, fileType }: { app: IndexedApp; size?: string; version?: string; dark?: boolean; fileType?: FileType }) {
   const c = dark ? "rgba(255,255,255,0.85)" : Colors.sub;
   const items: { icon: IconName; text: string }[] = [];
   if (size) items.push({ icon: "document-outline", text: size });
   if (version) items.push({ icon: "calendar-outline", text: version });
   return (
     <View style={styles.metaRow}>
+      {fileType ? <FileTypeBadge type={fileType} onDark={dark} /> : null}
       <Ionicons name="star" size={14} color={Colors.star} />
       <Text style={[styles.metaText, { color: dark ? "#fff" : Colors.sub }]}>{formatCount(app.stars)}</Text>
       {items.map((it) => (
@@ -112,8 +114,8 @@ export function RemoveButton({ onPress, name }: { onPress: () => void; name: str
 }
 
 export const AppRow = memo(function AppRow({
-  app, size, version, onGet, onGetApp, rank, subtitle, divider,
-}: { app: IndexedApp; size?: string; version?: string; onGet?: () => void; onGetApp?: (id: string) => void; rank?: number; subtitle?: string; divider?: boolean }) {
+  app, size, version, fileType, onGet, onGetApp, rank, subtitle, divider,
+}: { app: IndexedApp; size?: string; version?: string; fileType?: FileType; onGet?: () => void; onGetApp?: (id: string) => void; rank?: number; subtitle?: string; divider?: boolean }) {
   const router = useRouter();
   const confirmRemove = useRemoveApp();
   const handleGet = useCallback(() => (onGetApp ? onGetApp(app.id) : onGet?.()), [onGetApp, onGet, app.id]);
@@ -134,7 +136,7 @@ export const AppRow = memo(function AppRow({
           {app.description && app.description !== app.repo && !app.description.startsWith(`${app.repo} —`) ? (
             <Text style={styles.rowSub} numberOfLines={1}>{app.description}</Text>
           ) : null}
-          <MetaRow app={app} size={size} version={version} />
+          <MetaRow app={app} size={size} version={version} fileType={fileType} />
         </View>
       </Pressable>
       <View style={styles.rowActions}>
@@ -310,7 +312,7 @@ export function AutoPageToggle({ value, onChange, max, onMax, delay, onDelay, ne
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.autoAddTitle}>Auto-Advance Pages</Text>
           <Text style={styles.autoAddSub}>
-            {value && needsAutoAdd ? "Turn on Auto-Add to Catalog for the crawl to run" : "Automatically scan next GitHub pages (Page 1, 2, 3...) and auto-add found IPAs/releases to catalog"}
+            {value && needsAutoAdd ? "Turn on Auto-Add to Catalog for the crawl to run" : "Automatically scan next GitHub pages (Page 1, 2, 3...) and auto-add found files to catalog"}
           </Text>
         </View>
         <Switch value={value} onValueChange={onChange} accessibilityLabel="Auto-Advance Pages" />
@@ -356,7 +358,7 @@ export function AutoAddToggle({ value, onChange, count }: { value: boolean; onCh
       <Ionicons name="flash" size={18} color={value ? Colors.accent : Colors.sub} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.autoAddTitle}>Auto-Add to Catalog</Text>
-        <Text style={styles.autoAddSub}>{value ? "Found IPAs become cards automatically" : "Found IPAs are listed but not added"}</Text>
+        <Text style={styles.autoAddSub}>{value ? "Found files become cards automatically" : "Found files are listed but not added"}</Text>
       </View>
       <View style={styles.autoAddBadge} accessibilityLabel={`${count} added to cards`}>
         <Text style={styles.autoAddBadgeText}>{count} added</Text>

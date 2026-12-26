@@ -100,7 +100,7 @@ export function GithubViewer({ visible, query, onClose }: GithubViewerProps) {
         useAppStore.getState().recordScannedLink(historyEntryFor(item));
         const { valid } = filterValidItems([item]);
         if (valid.length === 0) {
-          setNotice(`Skipped ${repo}: no .ipa release with a known file size.`);
+          setNotice(`Skipped ${repo}: no matching release file with a known file size.`);
           return;
         }
         useAppStore.getState().addAll(valid);
@@ -132,7 +132,7 @@ export function GithubViewer({ visible, query, onClose }: GithubViewerProps) {
         </View>
         <View style={styles.badge}>
           <View style={styles.dot} />
-          <Text style={styles.text}>Auto-Add Active · {added.length} IPA{added.length === 1 ? "" : "s"} added · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no .ipa / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}</Text>
+          <Text style={styles.text}>Auto-Add Active · {added.length} file{added.length === 1 ? "" : "s"} added · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no matching file / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}</Text>
         </View>
         {message ? <Text style={styles.warn} selectable>{message}</Text> : null}
         {notice ? <Text style={styles.warn} selectable>{notice}</Text> : null}
@@ -162,7 +162,7 @@ export function GithubViewer({ visible, query, onClose }: GithubViewerProps) {
               <AddState repo={r.repo} done={addedSet.has(repoToId(r.repo))} onAdd={() => void addCard(r.repo)} />
             </View>
           ))}
-          {!loading && catalogRepos.length === 0 && repos.length === 0 ? <Text style={styles.warn}>No matching IPAs found for “{query}”. Try another keyword.</Text> : null}
+          {!loading && catalogRepos.length === 0 && repos.length === 0 ? <Text style={styles.warn}>No matching files found for “{query}”. Try another keyword.</Text> : null}
           {repos.filter((r, i, all) => all.findIndex((y) => y.toLowerCase() === r.toLowerCase()) === i).filter((r) => !catalogRepos.some((c) => c.repo.toLowerCase() === r.toLowerCase())).map((r) => (
             <View key={r} style={styles.row}>
               <Ionicons name="logo-github" size={16} color={Colors.sub} />

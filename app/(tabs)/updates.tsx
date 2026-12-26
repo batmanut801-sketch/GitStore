@@ -5,6 +5,8 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, Sty
 import { Swipeable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSideload } from "@/components/sideload-sheet";
+import { FileTypeBadge } from "@/components/file-type-badge";
+import { releaseFileType } from "@/lib/file-types";
 import { AppIcon, EmptyState, GetButton, ScreenTitle, SectionHeader } from "@/components/ui";
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
@@ -61,6 +63,7 @@ const UpdateRow = memo(function UpdateRow({ e, isPending, last, onOpen, onUpdate
           <AppIcon app={e.app} size={60} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.name} numberOfLines={1}>{e.app.displayName}</Text>
+            {e.release ? <View style={{ marginVertical: 3 }}><FileTypeBadge type={releaseFileType(e.release)} /></View> : null}
             {isPending ? (
               <>
                 <Text style={styles.ver} numberOfLines={1}>{e.t.currentVersion || "—"} → {e.t.latestVersion}</Text>
@@ -116,7 +119,7 @@ export default function UpdatesScreen() {
     setNotice(null);
     try {
       const scanned = await runCheck();
-      if (scanned === 0) setNotice("All IPAs have already been scanned recently (Up to date).");
+      if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
     } catch (e) {
       console.error("Update scan failed", e);
     }
@@ -156,7 +159,7 @@ export default function UpdatesScreen() {
       />
       {checking ? (
         <View style={styles.progress}>
-          <Text style={styles.progressText} selectable>Scanning {Math.min(progress.done + 1, progress.total)} of {progress.total} found IPAs for updates…</Text>
+          <Text style={styles.progressText} selectable>Scanning {Math.min(progress.done + 1, progress.total)} of {progress.total} tracked apps for updates…</Text>
           <View style={styles.bar}><View style={[styles.fill, { width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }]} /></View>
         </View>
       ) : null}

@@ -5,6 +5,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSideload } from "@/components/sideload-sheet";
+import { FileTypeBadge } from "@/components/file-type-badge";
+import { releaseFileType } from "@/lib/file-types";
 import { AppIcon, AppRow, EmptyState, GetButton, ScreenTitle, SectionHeader } from "@/components/ui";
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
@@ -39,14 +41,17 @@ interface CardProps {
   onRemove?: (id: string) => void;
 }
 
-const FeatureCard = memo(function FeatureCard({ item: { app }, onOpen, onGet, onRemove }: CardProps) {
+const FeatureCard = memo(function FeatureCard({ item: { app, release }, onOpen, onGet, onRemove }: CardProps) {
   const open = useCallback(() => onOpen(app.id), [onOpen, app.id]);
   const get = useCallback(() => onGet(app.id), [onGet, app.id]);
   const remove = useCallback(() => onRemove?.(app.id), [onRemove, app.id]);
   return (
     <View style={[styles.feature, { backgroundColor: app.iconColors[1] }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={`Open ${app.displayName}`} onPress={open} style={styles.cardPress}>
-        <Text style={styles.featureKicker} numberOfLines={1}>{app.category.toUpperCase()}</Text>
+        <View style={styles.featureTop}>
+          <Text style={styles.featureKicker} numberOfLines={1}>{app.category.toUpperCase()}</Text>
+          {release ? <FileTypeBadge type={releaseFileType(release)} onDark /> : null}
+        </View>
         <Text style={styles.featureName} numberOfLines={1}>{app.displayName}</Text>
         <Text style={styles.featureTag} numberOfLines={1}>{app.tagline}</Text>
       </Pressable>
@@ -71,6 +76,7 @@ const ShelfCard = memo(function ShelfCard({ item: { app, release }, onOpen, onGe
       <Pressable accessibilityRole="button" accessibilityLabel={`Open ${app.displayName}`} onPress={open} style={styles.shelfPress}>
         <AppIcon app={app} size={72} />
         <Text style={styles.shelfName} numberOfLines={1}>{app.name}</Text>
+        {release ? <FileTypeBadge type={releaseFileType(release)} /> : null}
         <Text style={styles.shelfSub} numberOfLines={1}>{release?.fileSizeFormatted}</Text>
       </Pressable>
       <GetButton onPress={get} a11y={`Get ${app.displayName}`} />
@@ -166,7 +172,7 @@ export default function AppsScreen() {
               <EmptyState icon="search-outline" title="No matching cards" message={`None of your saved cards match “${query.trim()}”.`} actionLabel="Clear search" onAction={clearQuery} />
             ) : (
               matches.map(({ app, release }, i) => (
-                <AppRow key={app.id} app={app} size={release?.fileSizeFormatted} divider={i < matches.length - 1} onGetApp={openSideload} />
+                <AppRow key={app.id} app={app} size={release?.fileSizeFormatted} fileType={release ? releaseFileType(release) : undefined} divider={i < matches.length - 1} onGetApp={openSideload} />
               ))
             )}
           </View>
@@ -196,7 +202,7 @@ export default function AppsScreen() {
           <EmptyState icon="apps-outline" title="No apps here yet" message={`Nothing indexed in ${cat}. Try a scan.`} />
         ) : (
           chart.map(({ app, release }, i) => (
-            <AppRow key={app.id} app={app} rank={i + 1} size={release?.fileSizeFormatted} divider={i < chart.length - 1} onGetApp={openSideload} />
+            <AppRow key={app.id} app={app} rank={i + 1} size={release?.fileSizeFormatted} fileType={release ? releaseFileType(release) : undefined} divider={i < chart.length - 1} onGetApp={openSideload} />
           ))
         )}
       </View>
@@ -259,7 +265,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg },
   hRow: { paddingHorizontal: SCREEN_PAD, gap: 12 },
   feature: { width: FEATURE_W, height: 140, borderRadius: 18, borderCurve: "continuous", padding: 14, gap: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)" },
-  featureKicker: { fontFamily: Fonts.bold, fontSize: 11, letterSpacing: 0.6, color: "rgba(255,255,255,0.8)" },
+  featureTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  featureKicker: { flexShrink: 1, fontFamily: Fonts.bold, fontSize: 11, letterSpacing: 0.6, color: "rgba(255,255,255,0.8)" },
   featureName: { fontFamily: Fonts.bold, fontSize: 18, color: "#fff" },
   featureTag: { fontFamily: Fonts.regular, fontSize: 12.5, color: "rgba(255,255,255,0.85)" },
   featureBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: "auto" },

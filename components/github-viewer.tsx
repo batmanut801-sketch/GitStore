@@ -95,7 +95,7 @@ export function GithubViewer({ visible, query, onClose }: GithubViewerProps) {
         <View style={styles.badge}>
           <View style={styles.dot} />
           <Text style={styles.badgeText} numberOfLines={2}>
-            Auto-Add Active: {added.length} IPA{added.length === 1 ? "" : "s"} added to cards · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no .ipa / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}
+            Auto-Add Active: {added.length} file{added.length === 1 ? "" : "s"} added to cards · {scanned} repos checked{skipped > 0 ? ` · ${skipped} skipped (no matching file / unknown size)` : ""}{alreadySkipped > 0 ? ` · ${alreadySkipped} already scanned & skipped` : ""}
           </Text>
         </View>
         {message ? <Text style={styles.warn} selectable>{message}</Text> : null}

@@ -900,13 +900,13 @@ export const useAppStore = create<AppState>()(
         set((s) => ({ apps: s.apps.map((a) => (a.id === appId ? { ...a, inCatalog: !a.inCatalog } : a)) })),
 
       ingest: (items, forceAdd = false) => {
-        const filter = get().fileTypeFilter;
         const minStars = get().minStarsFilter;
         const hideBeta = get().hidePrereleases;
         const starred = minStars > 0 ? items.filter((i) => i.app.stars >= minStars) : items;
         const eligible = hideBeta ? starred.map((i) => ({ ...i, releases: i.releases.filter((r) => !isPrerelease(r)) })) : starred;
-        const count = filterValidItems(eligible, filter).valid.length;
-        set((s) => mergeScan(s, eligible, forceAdd, s.targetCategory, filter));
+        const count = filterValidItems(eligible).valid.length;
+        // Auto-add saves cards for every selected scan type; the Search type filter only limits the visible list.
+        set((s) => mergeScan(s, eligible, forceAdd, s.targetCategory));
         return count;
       },
 

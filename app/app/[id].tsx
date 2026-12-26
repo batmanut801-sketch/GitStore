@@ -288,7 +288,7 @@ export default function ProductScreen() {
               ) : null}
             </>
           ) : (
-            <Text style={styles.sub}>No .ipa, .deb or .dylib release has been indexed for this repository yet.</Text>
+            <Text style={styles.sub}>No matching release file has been indexed for this repository yet.</Text>
           )}
         </View>
 

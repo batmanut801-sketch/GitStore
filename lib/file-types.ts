@@ -50,7 +50,7 @@ const ALL_KNOWN = (): FileType[] => [...new Set([...enabledTypes, "ipa", "deb", 
 export const releaseFileType = (r: Pick<IpaRelease, "fileType" | "ipaName" | "ipaUrl"> | undefined | null): FileType =>
   r?.fileType ?? fileTypeFromName(r?.ipaName, ALL_KNOWN()) ?? fileTypeFromName(r?.ipaUrl, ALL_KNOWN()) ?? "ipa";
 
-export const matchesFilter = (r: IpaRelease, filter: FileTypeFilter): boolean => (filter === "all" ? enabledTypes.includes(releaseFileType(r)) : releaseFileType(r) === filter);
+export const matchesFilter = (r: IpaRelease, filter: FileTypeFilter): boolean => (filter === "all" ? true : releaseFileType(r) === filter);
 
 /** Release id: unchanged for .ipa so saved records keep matching, suffixed for other types. */
 export const releaseId = (appId: string, tag: string, type: FileType): string => (type === "ipa" ? `${appId}@${tag}` : `${appId}@${tag}#${type}`);

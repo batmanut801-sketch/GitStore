@@ -229,7 +229,7 @@ export default function SearchScreen() {
             }
           }
         }
-        if (!ctl.cancelled) setCrawlNote(`${reason} · ${added.size} IPA${added.size === 1 ? "" : "s"} added`);
+        if (!ctl.cancelled) setCrawlNote(`${reason} · ${added.size} file${added.size === 1 ? "" : "s"} added`);
       } catch (e) {
         console.error("Auto-advance failed", e);
         if (!ctl.cancelled) setCrawlNote("Auto-advance stopped because of an unexpected error.");
@@ -347,7 +347,7 @@ export default function SearchScreen() {
   );
   const selectTarget = useCallback((c: string) => setTargetCategory(c), [setTargetCategory]);
 
-  const ipaWord = (n: number) => `${n} IPA${n === 1 ? "" : "s"}`;
+  const fileWord = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
   const manualRes = manual?.pages[manual.page];
   const manualStatus = (() => {
     if (!manual) return null;
@@ -356,18 +356,18 @@ export default function SearchScreen() {
     if (manualRes.scanned === 0) return "Reached end of results";
     const already = manualRes.skippedAlreadyScannedCount > 0 ? ` · ${manualRes.skippedAlreadyScannedCount} already scanned & skipped` : "";
     const tail = manual.page < MAX_MANUAL_PAGE ? "" : " · Reached end of results";
-    return `Page ${manual.page} loaded · ${ipaWord(manualRes.appIds.length)} found, auto-added to cards${skipNote}${already}${tail}`;
+    return `Page ${manual.page} loaded · ${fileWord(manualRes.appIds.length)} found, auto-added to cards${skipNote}${already}${tail}`;
   })();
   const status = crawl
-    ? `Automating Search · Scanning Page ${crawl.page}${Number.isFinite(crawl.max) ? ` of ${crawl.max}` : " · all pages"}${crawl.wait ? ` · waiting ${crawl.wait}s` : "..."} (${crawl.added} IPA${crawl.added === 1 ? "" : "s"} added so far)`
+    ? `Automating Search · Scanning Page ${crawl.page}${Number.isFinite(crawl.max) ? ` of ${crawl.max}` : " · all pages"}${crawl.wait ? ` · waiting ${crawl.wait}s` : "..."} (${crawl.added} file${crawl.added === 1 ? "" : "s"} added so far)`
     : crawlNote && manual
     ? crawlNote
     : manual
     ? manualStatus
     : searching
-    ? `Scanning page ${progress?.page ?? 1}… Found ${progress?.found ?? 0} IPA${progress?.found === 1 ? "" : "s"}`
+    ? `Scanning page ${progress?.page ?? 1}… Found ${progress?.found ?? 0} file${progress?.found === 1 ? "" : "s"}`
     : progress
-      ? `Scan complete · ${progress.scanned} repos checked · ${progress.found} IPA${progress.found === 1 ? "" : "s"} ${autoAdd ? "auto-added to catalog" : "found"}${skipNote}${progress.skippedAlreadyScannedCount > 0 ? ` · ${progress.skippedAlreadyScannedCount} already scanned & skipped` : ""}`
+      ? `Scan complete · ${progress.scanned} repos checked · ${progress.found} file${progress.found === 1 ? "" : "s"} ${autoAdd ? "auto-added to catalog" : "found"}${skipNote}${progress.skippedAlreadyScannedCount > 0 ? ` · ${progress.skippedAlreadyScannedCount} already scanned & skipped` : ""}`
       : null;
   const busy = searching || manual?.loading === true;
   const pageNumbers = manual ? pageWindow(manual.page, MAX_MANUAL_PAGE) : [];

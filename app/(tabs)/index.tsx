@@ -6,6 +6,8 @@ import { useCallback, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSideload } from "@/components/sideload-sheet";
+import { FileTypeBadge } from "@/components/file-type-badge";
+import { releaseFileType } from "@/lib/file-types";
 import { AppIcon, AppRow, ErrorBanner, GetButton, MetaRow } from "@/components/ui";
 import { Colors, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
@@ -67,7 +69,7 @@ export default function TodayScreen() {
         </View>
         <View style={styles.badge}>
           <View style={styles.dot} />
-          <Text style={styles.badgeText}>{formatNumber(catalog.length)} IPAs Indexed</Text>
+          <Text style={styles.badgeText}>{formatNumber(catalog.length)} Files Indexed</Text>
         </View>
       </View>
       {error ? <ErrorBanner message={error} onRetry={onRefresh} /> : null}
@@ -92,7 +94,7 @@ export default function TodayScreen() {
                 <GetButton light onPress={() => openSideload(hero.app.id)} a11y={`Get ${hero.app.displayName}`} />
               </View>
             </View>
-            <MetaRow app={hero.app} size={hero.release.fileSizeFormatted} version={hero.release.versionTag} dark />
+            <MetaRow app={hero.app} size={hero.release.fileSizeFormatted} version={hero.release.versionTag} fileType={releaseFileType(hero.release)} dark />
           </View>
         </View>
       ) : null}
@@ -106,6 +108,7 @@ export default function TodayScreen() {
               app={u.app}
               size={u.release?.fileSizeFormatted}
               version={u.release?.versionTag}
+              fileType={u.release ? releaseFileType(u.release) : undefined}
               divider={i < utilities.length - 1}
               onGetApp={openSideload}
             />
@@ -122,6 +125,7 @@ export default function TodayScreen() {
               app={u.app}
               size={u.release?.fileSizeFormatted}
               version={u.release?.versionTag}
+              fileType={u.release ? releaseFileType(u.release) : undefined}
               divider={i < topStarred.length - 1}
               onGetApp={openSideload}
             />
@@ -139,6 +143,7 @@ export default function TodayScreen() {
             <AppIcon app={spot.app} size={72} />
             <View style={{ flex: 1 }}>
               <Text style={styles.spotName}>{spot.app.name}</Text>
+              {spot.release ? <View style={{ marginVertical: 4 }}><FileTypeBadge type={releaseFileType(spot.release)} onDark /></View> : null}
               <Text style={styles.spotDesc} numberOfLines={2}>{spot.app.tagline}.</Text>
             </View>
           </View>
