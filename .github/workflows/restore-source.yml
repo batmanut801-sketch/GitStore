@@ -1,0 +1,33 @@
+name: Restore source
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/restore-source.yml
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Unpack backup and push
+        run: |
+          set -e
+          curl -L -sS -o /tmp/src.tar.gz "https://github.com/batmanut801-sketch/GitStore/releases/download/source-backup/GitStore_20261222_161249.tar.gz"
+          echo "8f9f697dc71aa2bcb19dfe7fbe2395bcb4d9d209291f600d863fee46d6288172  /tmp/src.tar.gz" | sha256sum -c -
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          tar -xzf /tmp/src.tar.gz -C /tmp/src
+          test -d "/tmp/src/43883ff2-54d9-4576-81d6-cb7753d5d80e"
+          cp -a "/tmp/src/43883ff2-54d9-4576-81d6-cb7753d5d80e/." .
+          rm -f .github/workflows/restore-source.yml
+          rmdir .github/workflows .github 2>/dev/null || true
+          git config user.name "Frank Contreras"
+          git config user.email "batmanut801-sketch@users.noreply.github.com"
+          git add -A
+          git commit -m "Restore GitStore app source"
+          git push origin HEAD:main
