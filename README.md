@@ -1,50 +1,71 @@
-# Welcome to your Fastshot app
+# GitStore
 
-This is an [Expo](https://expo.dev) project created with [Fastshot](https://fastshot.ai), an AI-powered mobile development platform that helps you build React Native apps faster.
+GitStore is an iOS app that browses GitHub from your phone for open-source iOS apps. It searches GitHub repositories, reads their releases and finds downloadable app files such as `.ipa`, `.deb` and `.dylib` builds. You can keep a catalog of apps, track new releases and send a file to a sideloading tool or download it with the built-in downloader.
 
-## Running locally:
+## Features
 
-1. Install dependencies
+| Area | What it does |
+| --- | --- |
+| Today | Shows an app of the day, top open-source utilities, top starred releases and a spotlight card. Pull down to refresh from GitHub. |
+| Apps | Shows the saved catalog as cards, grouped by category. You can pick the top cards, search and filter the list. |
+| Search | Searches the local catalog as you type and queries GitHub repositories on demand. Auto-Add saves new results to the catalog, and Auto-Advance can keep loading pages. Filters cover file type, minimum stars and beta releases. |
+| Scanner | Scans GitHub topics from a monitored list, runs deep scans with configurable depth, scans a repository or link directly, and keeps a scan history. Supports import and export of topics, suggested searches and backups. |
+| Updates | Tracks apps in the catalog, checks GitHub for newer releases and shows a badge when updates are found. |
+| App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. |
+| Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
+| GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
+| Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. |
 
-   ```bash
-   bun install
-   ```
+## Build and run
 
-2. Start the app
+Requirements:
 
-   ```bash
-   npx expo start
-   ```
+- Node.js 20 or newer
+- Bun (the project has a `bun.lock` file)
+- For iOS testing: Expo Go or a development build on a device or simulator
+- macOS with Xcode for a native iOS build
 
-## Need help?
+Install dependencies:
 
-Have questions or want to iterate on your app? Head back to [Fastshot](https://fastshot.ai) to continue chatting with our AI agents. They can help you:
+```bash
+bun install
+```
 
-- Add new features and screens
-- Debug issues and fix bugs
-- Refactor and improve your code
-- Integrate APIs and third-party libraries
+Start the Expo dev server:
 
-## Learn more
+```bash
+npx expo start
+```
 
-To learn more about developing your project, check out these resources:
+Then open the project in Expo Go, an iOS simulator or a development build.
 
-### Fastshot Resources
-- [Fastshot Platform](https://fastshot.ai): Build and iterate on your mobile apps with AI assistance
-- [Fastshot Documentation](https://fastshot.ai/docs): Learn how to make the most of AI-powered development
-- [Fastshot Community](https://fastshot.ai/community): Connect with other developers building with Fastshot
+Run the tests:
 
-### Expo Resources
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npm test
+```
 
-## Join the community
+Run the linter:
 
-Join our community of developers building the future of mobile development with AI:
+```bash
+npm run lint
+```
 
-- **[Fastshot Discord](https://fastshot.ai/discord)**: Get help, share your projects, and connect with other Fastshot users
-- **[Fastshot on GitHub](https://github.com/fastshot-ai)**: Contribute to our open source tools and integrations
+## Project structure
 
-You can also join the broader Expo community:
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- `app/` – Expo Router screens, including the tabs `index` (Today), `apps`, `search`, `updates` and `scanner`, plus the app detail page
+- `components/` – Shared UI, GitHub viewer, downloader panel, sideload sheet and modals
+- `lib/` – GitHub API and HTML scanning, search, downloader, backups, file types, store links, translation and validation helpers
+- `store/` – Zustand app store, seed data and device storage
+- `__tests__/` – Jest tests
+- `assets/` – App icons, images and design art
+- `user_uploads/` – Screenshots from the project
+- `vendor/` – Vendored package files
+
+## Support
+
+I'm here helping the community and would appreciate your help. Venmo me at https://venmo.com/u/Frank-Contreras-80
+
+## License
+
+MIT License. Copyright (c) 2026 Frank Contreras.
