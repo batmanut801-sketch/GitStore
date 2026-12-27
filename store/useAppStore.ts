@@ -24,7 +24,8 @@ import { sanitizeOpenPreference, sanitizeOpenWithByApp } from "@/lib/sideload";
 import { filterValidItems, isValidIpaRelease } from "@/lib/ipa-validation";
 import { createSeedReleases, createSeedTracked, SEED_APPS, SEED_MANGA_IDS } from "./seed";
 import { appStorage, trackLoading, useStorageStatus } from "./storage";
-import type { FileTypeFilter, IndexedApp, IpaRelease, ScanItem, ScannedLinkEntry, ScannerState, TrackedApp } from "./types";
+import { sourceCardsFor } from "@/lib/source-cards";
+import type { FileTypeFilter, IndexedApp, IpaRelease, ScanItem, ScannedLinkEntry, ScannerState, Source, TrackedApp } from "./types";
 
 export const DEFAULT_TOPICS = [
   "sideloading", "altstore", "trollstore", "ios-app", "jailbreak-tweak",
@@ -195,6 +196,10 @@ interface AppState {
   scanTopic: (topic: string) => Promise<number>;
   /** Restores the default suggestions by dropping every custom one. */
   resetSuggestedSearches: () => void;
+  /** Rebuilds the catalog cards and releases for one repo.json source. */
+  setSourceCards: (source: Source) => void;
+  /** Removes the catalog cards, releases and tracking that came from a source. */
+  clearSourceCards: (sourceId: string) => void;
   setAppCategory: (appId: string, category: string) => void;
   setTargetCategory: (category: string | null) => void;
   /** Merges duplicate apps and purges entries without a valid .ipa. Returns how many were removed. */
@@ -247,7 +252,8 @@ const SCAN_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const autoTrack = (tracked: TrackedApp[], apps: IndexedApp[], releases: IpaRelease[]): TrackedApp[] => {
   const known = new Set(tracked.map((t) => t.appId));
-  const missing = apps.filter((a) => !known.has(a.id));
+  // Source cards have their own versions page, so GitHub update checks skip them.
+  const missing = apps.filter((a) => !known.has(a.id) && !a.sourceId);
   if (missing.length === 0) return tracked;
   const byApp = new Map<string, IpaRelease[]>();
   for (const r of releases) {
@@ -277,7 +283,8 @@ export const dedupeApps = (list: IndexedApp[]): IndexedApp[] => {
   const slotByRepo = new Map<string, number>();
   const out: IndexedApp[] = [];
   for (const a of list) {
-    const repoKey = a.repo ? a.repo.toLowerCase() : "";
+    // Source apps share their source's repo name, so they only fold by id.
+    const repoKey = a.repo && !a.sourceId ? a.repo.toLowerCase() : "";
     const slot = slotById.get(a.id) ?? (repoKey ? slotByRepo.get(repoKey) : undefined);
     if (slot === undefined) {
       slotById.set(a.id, out.length);
@@ -321,7 +328,7 @@ const dedupeAll = (apps: IndexedApp[], releases: IpaRelease[], tracked: TrackedA
   const idxById = new Map<string, number>();
   apps.forEach((a, i) => {
     link(`id:${a.id}`, i);
-    link(a.repo ? `repo:${a.repo.toLowerCase()}` : "", i);
+    link(a.repo && !a.sourceId ? `repo:${a.repo.toLowerCase()}` : "", i);
     idxById.set(a.id, i);
   });
   for (const r of releases) {
@@ -789,6 +796,44 @@ export const useAppStore = create<AppState>()(
 
       resetSuggestedSearches: () => set({ customSuggestedSearches: [] }),
 
+      setSourceCards: (source) => {
+        const removed = new Set(get().removedAppIds);
+        const made = sourceCardsFor(source);
+        const keepApps = made.apps.filter((a) => !removed.has(a.id));
+        const keepIds = new Set(keepApps.map((a) => a.id));
+        const keepReleases = made.releases.filter((r) => keepIds.has(r.appId));
+        const keepReleaseIds = new Set(keepReleases.map((r) => r.id));
+        const droppedCardIds = made.apps.filter((a) => !keepIds.has(a.id)).map((a) => a.id);
+        set((s) => {
+          const oldIds = new Set(s.apps.filter((a) => a.sourceId === source.id).map((a) => a.id));
+          const dropIds = new Set([...oldIds, ...droppedCardIds]);
+          const stale = (id: string) => oldIds.has(id) && !keepIds.has(id);
+          return {
+            apps: [...keepApps, ...s.apps.filter((a) => a.sourceId !== source.id && !keepIds.has(a.id))],
+            releases: [...keepReleases, ...s.releases.filter((r) => !dropIds.has(r.appId) && !keepReleaseIds.has(r.id))],
+            tracked: s.tracked.filter((t) => !stale(t.appId)),
+            pinnedTopIds: s.pinnedTopIds.filter((id) => !stale(id)),
+            hiddenTopIds: s.hiddenTopIds.filter((id) => !stale(id)),
+          };
+        });
+      },
+
+      clearSourceCards: (sourceId) =>
+        set((s) => {
+          const ids = new Set(s.apps.filter((a) => a.sourceId === sourceId).map((a) => a.id));
+          if (ids.size === 0) return {};
+          const goneReleaseIds = new Set(s.releases.filter((r) => ids.has(r.appId)).map((r) => r.id));
+          return {
+            apps: s.apps.filter((a) => !ids.has(a.id)),
+            releases: s.releases.filter((r) => !ids.has(r.appId)),
+            tracked: s.tracked.filter((t) => !ids.has(t.appId)),
+            pinnedTopIds: s.pinnedTopIds.filter((id) => !ids.has(id)),
+            hiddenTopIds: s.hiddenTopIds.filter((id) => !ids.has(id)),
+            removedAppIds: s.removedAppIds.filter((id) => !ids.has(id)),
+            discovered: s.discovered.filter((id) => !goneReleaseIds.has(id)),
+          };
+        }),
+
       removeCustomCategory: (name) =>
         set((s) => ({
           customCategories: s.customCategories.filter((c) => c !== name),
@@ -961,7 +1006,9 @@ export const useAppStore = create<AppState>()(
         const token = activeToken(get()) || undefined;
         const all = autoTrack(get().tracked, get().apps, get().releases);
         const now = Date.now();
+        const sourceCardIds = new Set(get().apps.filter((a) => a.sourceId).map((a) => a.id));
         const targets = all.filter((t) => {
+          if (sourceCardIds.has(t.appId)) return false;
           const last = t.lastCheckedAt ? Date.parse(t.lastCheckedAt) : Number.NaN;
           return Number.isNaN(last) || now - last >= SCAN_COOLDOWN_MS || last > now;
         });
@@ -1026,7 +1073,9 @@ export const useAppStore = create<AppState>()(
 
       refreshIndex: async () => {
         const token = activeToken(get()) || undefined;
-        const repos = get().apps.filter((a) => a.isFeatured || (a.inCatalog && !isRepoIcon(a.iconUrl))).map((a) => a.repo);
+        const repos = get().apps
+          .filter((a) => !a.sourceId && (a.isFeatured || (a.inCatalog && !isRepoIcon(a.iconUrl))))
+          .map((a) => a.repo);
         const results = await Promise.allSettled(repos.map((r) => scanRepository(r, token)));
         const items = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
         if (items.length === 0) {
