@@ -49,15 +49,21 @@ export const useSourceStore = create<SourceState>()(
         );
         if (dup) throw new Error(`This source is already added (${dup.name}).`);
         set((s) => ({ sources: [source, ...s.sources] }));
+        // Source apps also become cards in the main catalog (Apps tab, top cards, search).
+        useAppStore.getState().setSourceCards(source);
         return source;
       },
-      removeSource: (id) => set((s) => ({ sources: s.sources.filter((x) => x.id !== id) })),
+      removeSource: (id) => {
+        useAppStore.getState().clearSourceCards(id);
+        set((s) => ({ sources: s.sources.filter((x) => x.id !== id) }));
+      },
       refreshSource: async (id) => {
         const existing = get().sources.find((x) => x.id === id);
         if (!existing) throw new Error("This source is no longer in your list.");
         const token = activeToken(useAppStore.getState()) || undefined;
         const updated = await refreshSourceData(existing, token);
         set((s) => ({ sources: s.sources.map((x) => (x.id === id ? updated : x)) }));
+        useAppStore.getState().setSourceCards(updated);
         return updated;
       },
     }),
@@ -68,3 +74,24 @@ export const useSourceStore = create<SourceState>()(
     },
   ),
 );
+
+/** Rebuilds the main catalog cards from every saved source. */
+export const syncSourceCards = (): void => {
+  const appStore = useAppStore.getState();
+  for (const source of useSourceStore.getState().sources) appStore.setSourceCards(source);
+};
+
+// Saved sources and catalog cards hydrate separately; sync once both are ready.
+let syncQueued = false;
+const queueSync = () => {
+  if (syncQueued) return;
+  syncQueued = true;
+  setTimeout(() => {
+    syncQueued = false;
+    if (!useSourceStore.persist.hasHydrated() || !useAppStore.persist.hasHydrated()) return;
+    syncSourceCards();
+  }, 0);
+};
+useSourceStore.persist.onFinishHydration(queueSync);
+useAppStore.persist.onFinishHydration(queueSync);
+if (useSourceStore.persist.hasHydrated() && useAppStore.persist.hasHydrated()) queueSync();

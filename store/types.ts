@@ -36,6 +36,10 @@ export interface IndexedApp {
   whatsNew?: string;
   /** App Store, AltStore, SideStore and direct .ipa links found while scanning. */
   storeLinks?: StoreLink[];
+  /** Set when this card comes from an added repo.json source. */
+  sourceId?: string;
+  /** The app's id inside its source, used to open its versions page. */
+  sourceAppId?: string;
 }
 
 export interface StoreLink {
