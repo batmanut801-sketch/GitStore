@@ -12,6 +12,7 @@ const TABS: { name: string; title: string; icon: IconName; active: IconName }[] 
   { name: "search", title: "Search", icon: "search-outline", active: "search" },
   { name: "scanner", title: "Scanner", icon: "scan-outline", active: "scan" },
   { name: "updates", title: "Updates", icon: "arrow-down-circle-outline", active: "arrow-down-circle" },
+  { name: "sources", title: "Sources", icon: "albums-outline", active: "albums" },
 ];
 
 export default function TabLayout() {

@@ -96,6 +96,49 @@ export interface ScanItem {
 
 export type ScanHistoryStatus = "ipa_found" | "no_ipa" | "unknown_size" | "rate_limited" | "error";
 
+export interface SourceVersion {
+  version: string;
+  date: string;
+  downloadURL: string;
+  size: number;
+  sha256: string;
+  buildVersion: string;
+  releaseChannel: string;
+  localizedDescription: string;
+}
+
+export interface SourceApp {
+  /** Stable key inside its source. */
+  id: string;
+  name: string;
+  bundleIdentifier: string;
+  bundleIdentifiers: string[];
+  developerName: string;
+  description: string;
+  subtitle: string;
+  category: string;
+  iconURL: string;
+  githubURL: string;
+  /** Newest first, as published by the source. */
+  versions: SourceVersion[];
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  /** Repository owner, or the host name for a direct repo.json link. */
+  owner: string;
+  /** "owner/repo" when the source comes from GitHub, otherwise empty. */
+  repo: string;
+  /** What the person typed, such as owner/repo or a repo.json URL. */
+  input: string;
+  /** The repo.json URL that is fetched and refreshed. */
+  jsonURL: string;
+  apps: SourceApp[];
+  addedAt: string;
+  lastRefreshedAt: string;
+}
+
 export interface ScannedLinkEntry {
   id: string;
   /** Original link/input URL. */

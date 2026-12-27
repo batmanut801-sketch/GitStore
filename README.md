@@ -11,6 +11,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 | Search | Searches the local catalog as you type and queries GitHub repositories on demand. Auto-Add saves new results to the catalog, and Auto-Advance can keep loading pages. Filters cover file type, minimum stars and beta releases. |
 | Scanner | Scans GitHub topics from a monitored list, runs deep scans with configurable depth, scans a repository or link directly, and keeps a scan history. Supports import and export of topics, suggested searches and backups. |
 | Updates | Tracks apps in the catalog, checks GitHub for newer releases and shows a badge when updates are found. |
+| Sources | Adds third-party source repositories that publish a repo.json, by direct link or by GitHub repository (owner/repo or github.com URL). Checks common repo.json paths and the repository tree, and says when a repo has releases but no repo.json. Finds AltStore/SideStore source repositories on GitHub with the API. Lists each source's apps as cards; each app page shows its versions and a GET button for each IPA. Sources and their apps stay saved on the device, with Refresh and Remove for each source. |
 | App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. |
 | Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
 | GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
@@ -53,9 +54,9 @@ npm run lint
 
 ## Project structure
 
-- `app/` – Expo Router screens, including the tabs `index` (Today), `apps`, `search`, `updates` and `scanner`, plus the app detail page
+- `app/` – Expo Router screens, including the tabs `index` (Today), `apps`, `search`, `updates`, `scanner` and `sources`, plus the app detail page, source app list and source app detail page
 - `components/` – Shared UI, GitHub viewer, downloader panel, sideload sheet and modals
-- `lib/` – GitHub API and HTML scanning, search, downloader, backups, file types, store links, translation and validation helpers
+- `lib/` – GitHub API and HTML scanning, search, downloader, backups, file types, store links, translation, source repo.json parsing/fetching and validation helpers
 - `store/` – Zustand app store, seed data and device storage
 - `__tests__/` – Jest tests
 - `assets/` – App icons, images and design art
