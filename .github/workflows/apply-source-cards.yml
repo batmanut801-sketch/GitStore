@@ -1,0 +1,27 @@
+name: Apply source cards store patch
+
+on:
+  push:
+    paths:
+      - .github/apply-source-cards.patch
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        run: git apply --whitespace=nowarn .github/apply-source-cards.patch
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm .github/apply-source-cards.patch .github/workflows/apply-source-cards.yml
+          git add -A
+          git commit -m "Show source apps as GitStore catalog cards"
+          git push
