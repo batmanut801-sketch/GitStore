@@ -1,6 +1,6 @@
 import { isValidIpaRelease } from "@/lib/ipa-validation";
-import { sourceCardId, sourceCardsFor, sourceCategory, usableSourceVersion } from "@/lib/source-cards";
-import type { Source, SourceApp, SourceVersion } from "@/store/types";
+import { mergeSourceTracking, sourceCardId, sourceCardsFor, sourceCategory, usableSourceVersion } from "@/lib/source-cards";
+import type { IndexedApp, Source, SourceApp, SourceVersion, TrackedApp } from "@/store/types";
 
 const version = (patch: Partial<SourceVersion>): SourceVersion => ({
   version: "1.0.0",
@@ -106,5 +106,103 @@ describe("sourceCardsFor", () => {
     expect(usableSourceVersion(version({ downloadURL: "https://example.com/download?id=1" }))).toBe(false);
     expect(usableSourceVersion(version({ version: "latest" }))).toBe(false);
     expect(usableSourceVersion(version({}))).toBe(true);
+  });
+});
+
+describe("mergeSourceTracking", () => {
+  const makeApp = (id: string, sourceId?: string): IndexedApp => ({
+    id,
+    name: id,
+    displayName: id,
+    tagline: "Test",
+    repo: "example/repo",
+    category: "Utilities",
+    stars: 0,
+    iconUrl: "",
+    iconColors: ["#000000", "#111111"],
+    glyph: "cube",
+    description: "Test",
+    isFeatured: false,
+    rank: 0,
+    license: "Demo Dev",
+    minIos: "",
+    inCatalog: true,
+    sourceId,
+    sourceAppId: sourceId ? id : undefined,
+  });
+
+  it("adds new source cards as tracked with the newest source version", () => {
+    const { apps, releases } = sourceCardsFor(SOURCE);
+    const next = mergeSourceTracking([], apps, releases, "source-abc", "2026-12-28T10:00:00Z");
+    const demo = next.find((t) => t.appId === sourceCardId("source-abc", "demo-app"));
+    expect(demo).toMatchObject({
+      currentVersion: "1.0.0",
+      latestVersion: "1.0.0",
+      hasUpdate: false,
+      lastCheckedAt: "2026-12-28T10:00:00Z",
+    });
+    expect(next).toHaveLength(2);
+  });
+
+  it("flags an update when a refresh has a newer version and keeps the current version", () => {
+    const before = sourceCardsFor(SOURCE);
+    const cardId = sourceCardId("source-abc", "demo-app");
+    const tracked: TrackedApp[] = [
+      {
+        appId: cardId,
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        hasUpdate: false,
+        trackedAt: "2026-12-27T10:00:00Z",
+        currentPublishedAt: "2026-12-20T12:18:06Z",
+      },
+      {
+        appId: "github-app",
+        currentVersion: "2.0.0",
+        latestVersion: "2.0.0",
+        hasUpdate: false,
+        trackedAt: "2026-12-27T10:00:00Z",
+      },
+    ];
+    const refreshed: Source = {
+      ...SOURCE,
+      lastRefreshedAt: "2026-12-28T10:00:00Z",
+      apps: SOURCE.apps.map((a) =>
+        a.id === "demo-app"
+          ? { ...a, versions: [version({ version: "1.1.0", date: "2026-12-28T09:00:00Z" }), ...a.versions] }
+          : a,
+      ),
+    };
+    const after = sourceCardsFor(refreshed);
+    const next = mergeSourceTracking([...tracked], [...before.apps, makeApp("github-app")], after.releases, "source-abc", refreshed.lastRefreshedAt);
+    const demo = next.find((t) => t.appId === cardId);
+    expect(demo).toMatchObject({
+      currentVersion: "1.0.0",
+      latestVersion: "1.1.0",
+      hasUpdate: true,
+      lastCheckedAt: "2026-12-28T10:00:00Z",
+    });
+    expect(next.find((t) => t.appId === "github-app")?.hasUpdate).toBe(false);
+  });
+
+  it("clears the update when the current version matches the newest source version", () => {
+    const { apps, releases } = sourceCardsFor(SOURCE);
+    const cardId = sourceCardId("source-abc", "demo-app");
+    const tracked: TrackedApp[] = [
+      {
+        appId: cardId,
+        currentVersion: "1.0.0",
+        latestVersion: "0.9.0",
+        hasUpdate: true,
+        trackedAt: "2026-12-27T10:00:00Z",
+      },
+    ];
+    const next = mergeSourceTracking(tracked, apps, releases, "source-abc", "2026-12-28T10:00:00Z");
+    expect(next.find((t) => t.appId === cardId)?.hasUpdate).toBe(false);
+  });
+
+  it("can skip adding missing rows so untracked cards stay untracked", () => {
+    const { apps, releases } = sourceCardsFor(SOURCE);
+    expect(mergeSourceTracking([], apps, releases, "source-abc", "2026-12-28T10:00:00Z", false)).toEqual([]);
   });
 });

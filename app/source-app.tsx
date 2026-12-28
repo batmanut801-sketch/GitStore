@@ -8,6 +8,7 @@ import { EmptyState, GetButton } from "@/components/ui";
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { folderLocationLabel } from "@/lib/app-folder";
+import { sourceCardId } from "@/lib/source-cards";
 import { cancelDownload, deleteDownload, formatBytes as formatProgressBytes, saveOrShareDownload, startDownload, useDownloads } from "@/lib/downloader";
 import { cleanMarkdown, formatBytes, formatDate } from "@/lib/format";
 import { useSourceStore } from "@/store/useSourceStore";
@@ -20,10 +21,13 @@ export default function SourceAppScreen() {
   const router = useRouter();
   const source = useSourceStore((s) => s.sources.find((x) => x.id === sourceId));
   const app = source?.apps.find((a) => a.id === appId);
+  const cardId = source && app ? sourceCardId(source.id, app.id) : "";
+  const hasCard = useAppStore((s) => (cardId ? s.apps.some((a) => a.id === cardId) : false));
   const jobs = useDownloads((st) => st.jobs);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const jobAppId = `source-${sourceId ?? ""}-${appId ?? ""}`;
+  // Use the catalog card id when the app has a card, so downloads show on both pages.
+  const jobAppId = hasCard ? cardId : `source-${sourceId ?? ""}-${appId ?? ""}`;
   const appJobs = jobs.filter((j) => j.appId === jobAppId).slice(0, 4);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace({ pathname: "/source/[id]", params: { id: sourceId ?? "" } }));
@@ -104,6 +108,19 @@ export default function SourceAppScreen() {
             {app.bundleIdentifier ? <Text style={styles.bundle} numberOfLines={1} selectable>{app.bundleIdentifier}</Text> : null}
           </View>
         </View>
+
+        {hasCard ? (
+          <Pressable
+            testID="open-app-card"
+            onPress={() => router.push({ pathname: "/app/[id]", params: { id: cardId } })}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${app.name} app page`}
+            style={styles.cardBtn}
+          >
+            <Ionicons name="apps-outline" size={16} color={Colors.accent} />
+            <Text style={styles.linkText}>Open app page</Text>
+          </Pressable>
+        ) : null}
 
         {description ? (
           <View style={styles.section}>
@@ -209,6 +226,7 @@ const styles = StyleSheet.create({
   bar: { height: 6, borderRadius: 3, backgroundColor: Colors.border, overflow: "hidden" },
   fill: { height: 6, backgroundColor: Colors.accent },
   jobBtns: { flexDirection: "row", gap: 16 },
+  cardBtn: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, minHeight: 36, marginHorizontal: SCREEN_PAD, paddingHorizontal: 12, borderRadius: 18, backgroundColor: Colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: Colors.border },
   linkBtn: { minHeight: 36, justifyContent: "center" },
   linkText: { fontFamily: Fonts.medium, fontSize: 15, color: Colors.accent },
 });

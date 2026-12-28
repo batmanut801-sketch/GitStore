@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
+import { mergeSourceTracking } from "@/lib/source-cards";
 import { refreshSourceData, resolveSourceInput } from "@/lib/sources";
 import { deviceStorage } from "./deviceStorage";
 import { activeToken, useAppStore } from "./useAppStore";
@@ -50,7 +51,7 @@ export const useSourceStore = create<SourceState>()(
         if (dup) throw new Error(`This source is already added (${dup.name}).`);
         set((s) => ({ sources: [source, ...s.sources] }));
         // Source apps also become cards in the main catalog (Apps tab, top cards, search).
-        useAppStore.getState().setSourceCards(source);
+        applySourceToCatalog(source, true);
         return source;
       },
       removeSource: (id) => {
@@ -63,7 +64,7 @@ export const useSourceStore = create<SourceState>()(
         const token = activeToken(useAppStore.getState()) || undefined;
         const updated = await refreshSourceData(existing, token);
         set((s) => ({ sources: s.sources.map((x) => (x.id === id ? updated : x)) }));
-        useAppStore.getState().setSourceCards(updated);
+        applySourceToCatalog(updated, true);
         return updated;
       },
     }),
@@ -75,10 +76,18 @@ export const useSourceStore = create<SourceState>()(
   ),
 );
 
+/** Rebuilds one source's catalog cards and tracked versions in the main store. */
+const applySourceToCatalog = (source: Source, addMissingTracking: boolean): void => {
+  const appStore = useAppStore.getState();
+  appStore.setSourceCards(source);
+  const after = useAppStore.getState();
+  const tracked = mergeSourceTracking(after.tracked, after.apps, after.releases, source.id, source.lastRefreshedAt, addMissingTracking);
+  if (tracked !== after.tracked) useAppStore.setState({ tracked });
+};
+
 /** Rebuilds the main catalog cards from every saved source. */
 export const syncSourceCards = (): void => {
-  const appStore = useAppStore.getState();
-  for (const source of useSourceStore.getState().sources) appStore.setSourceCards(source);
+  for (const source of useSourceStore.getState().sources) applySourceToCatalog(source, true);
 };
 
 // Saved sources and catalog cards hydrate separately; sync once both are ready.

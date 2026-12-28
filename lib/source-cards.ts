@@ -1,6 +1,6 @@
 import { CATEGORIES, inferCategory, metaFor } from "@/lib/categories";
 import { formatBytes } from "@/lib/format";
-import type { IndexedApp, IpaRelease, Source, SourceApp, SourceVersion } from "@/store/types";
+import type { IndexedApp, IpaRelease, Source, SourceApp, SourceVersion, TrackedApp } from "@/store/types";
 
 /** Stable catalog id for one app of one source. */
 export const sourceCardId = (sourceId: string, appId: string): string => `source:${sourceId}:${appId}`;
@@ -44,6 +44,83 @@ const releaseDate = (v: SourceVersion, index: number, fallbackIso: string): stri
 export interface SourceCardSet {
   apps: IndexedApp[];
   releases: IpaRelease[];
+}
+
+const versionParts = (tag: string): number[] => (tag.match(/\d+/g) ?? []).map(Number);
+
+/** True when a source release is newer: higher version, or same version published later. */
+export const isNewerSourceRelease = (
+  latest: { versionTag: string; publishedAt: string },
+  current: { version: string; publishedAt?: string },
+): boolean => {
+  if (latest.versionTag === current.version) return false;
+  const a = versionParts(latest.versionTag);
+  const b = versionParts(current.version);
+  if (a.length > 0 && b.length > 0) {
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+      const diff = (a[i] ?? 0) - (b[i] ?? 0);
+      if (diff !== 0) return diff > 0;
+    }
+  }
+  if (!current.publishedAt) return true;
+  return new Date(latest.publishedAt).getTime() > new Date(current.publishedAt).getTime();
+};
+
+export const latestSourceRelease = (releases: IpaRelease[], appId: string): IpaRelease | undefined => {
+  let best: IpaRelease | undefined;
+  for (const r of releases) {
+    if (r.appId !== appId) continue;
+    if (!best || new Date(r.publishedAt).getTime() > new Date(best.publishedAt).getTime()) best = r;
+  }
+  return best;
+};
+
+/**
+ * Updates tracked rows for one source's cards after a refresh. Existing rows compare
+ * the newest source version with the stored current version; missing rows are added
+ * when asked. Other tracked apps stay as they are.
+ */
+export function mergeSourceTracking(
+  tracked: TrackedApp[],
+  apps: IndexedApp[],
+  releases: IpaRelease[],
+  sourceId: string,
+  refreshedAt: string,
+  addMissing = true,
+): TrackedApp[] {
+  const sourceApps = apps.filter((a) => a.sourceId === sourceId);
+  if (sourceApps.length === 0) return tracked;
+  const ids = new Set(sourceApps.map((a) => a.id));
+  const known = new Set(tracked.map((t) => t.appId));
+  const checkedAt = refreshedAt || new Date().toISOString();
+  const next = tracked.map((t) => {
+    if (!ids.has(t.appId)) return t;
+    const latest = latestSourceRelease(releases, t.appId);
+    if (!latest) return t;
+    return {
+      ...t,
+      latestVersion: latest.versionTag,
+      hasUpdate: isNewerSourceRelease(latest, { version: t.currentVersion, publishedAt: t.currentPublishedAt }),
+      lastCheckedAt: checkedAt,
+    };
+  });
+  if (!addMissing) return next;
+  const additions: TrackedApp[] = [];
+  for (const app of sourceApps) {
+    if (known.has(app.id)) continue;
+    const latest = latestSourceRelease(releases, app.id);
+    if (!latest) continue;
+    additions.push({
+      appId: app.id,
+      currentVersion: latest.versionTag,
+      latestVersion: latest.versionTag,
+      hasUpdate: false,
+      trackedAt: checkedAt,
+      currentPublishedAt: latest.publishedAt,
+      lastCheckedAt: checkedAt,
+    });
+  }
+  return additions.length > 0 ? [...next, ...additions] : next;
 }
 
 /**
