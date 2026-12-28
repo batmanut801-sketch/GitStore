@@ -333,8 +333,7 @@ const dedupeAll = (apps: IndexedApp[], releases: IpaRelease[], tracked: TrackedA
   });
   for (const r of releases) {
     const i = idxById.get(r.appId);
-    // Source cards keep their own entry even when an IPA link matches a GitHub card.
-    if (i !== undefined && r.ipaUrl && !apps[i].sourceId) link(`url:${r.ipaUrl}`, i);
+    if (i !== undefined && r.ipaUrl) { if (!apps[i].sourceId) link(`url:${r.ipaUrl}`, i); }
   }
   const relCount = new Map<string, number>();
   for (const r of releases) relCount.set(r.appId, (relCount.get(r.appId) ?? 0) + 1);
