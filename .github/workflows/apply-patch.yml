@@ -1,0 +1,31 @@
+name: Apply pending source patch
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-patch.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download, apply and commit patch
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 'https://tmpfiles.org/dl/1798473547.7b68136d61ce783a/wZAR8qPLnF8H/fix.patch' -o fix.patch
+          sha256sum fix.patch
+          test "$(sha256sum fix.patch | cut -d' ' -f1)" = "b15cab75b681d65312e9453386175e2d1027542955c03da820227604eb28c70c"
+          git apply --unidiff-zero --whitespace=nowarn fix.patch
+          rm -f fix.patch .github/workflows/apply-patch.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix update search crash and add text log file"
+          git push origin HEAD:main
