@@ -170,14 +170,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || 'ipa-1' }}
+          VERSION: "1.0.${{ github.run_number }}"
+          BUILD: "${{ github.run_number }}"
         run: |
           set -euo pipefail
+          TITLE="GitStore ${VERSION} (${BUILD}) (unsigned)"
+          NOTES="Unsigned arm64 iOS build of GitStore, version ${VERSION} (${BUILD}). Download GitStore.ipa and sign it with your own signer before installing."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" GitStore.ipa --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
           else
             gh release create "$TAG" GitStore.ipa \
               --target "${{ github.sha }}" \
-              --title "GitStore $TAG (unsigned)" \
-              --notes "Unsigned arm64 iOS build of GitStore. Download GitStore.ipa and sign it with your own signer before installing."
+              --title "$TITLE" \
+              --notes "$NOTES"
           fi
-          gh release view "$TAG" --json tagName,assets,url
+          gh release view "$TAG" --json tagName,name,body,assets,url
