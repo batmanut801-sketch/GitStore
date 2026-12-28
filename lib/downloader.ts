@@ -2,7 +2,9 @@ import { File, FileMode, Paths } from "expo-file-system";
 import { getAppFolder } from "@/lib/app-folder";
 import { fetch } from "expo/fetch";
 import { Sha256, sha256Hex } from "@/lib/sha256";
+import { deviceStorage } from "@/store/deviceStorage";
 import { create } from "zustand";
+import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
 export type JobStatus = "starting" | "downloading" | "done" | "error" | "cancelled";
 
@@ -49,12 +51,91 @@ interface JobsState {
   remove: (id: string) => void;
 }
 
-export const useDownloads = create<JobsState>((set) => ({
-  jobs: [],
-  patch: (id, p) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...p } : j)) })),
-  add: (job) => set((s) => ({ jobs: [job, ...s.jobs] })),
-  remove: (id) => set((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) })),
-}));
+/** Jobs stopped by an app restart show as cancelled so Retry can resume their saved bytes. */
+export const restoreDownloadJobs = (jobs: DownloadJob[]): DownloadJob[] =>
+  jobs
+    .filter((job) => job && typeof job === "object" && typeof job.id === "string" && typeof job.url === "string" && typeof job.fileName === "string")
+    .map((job) => {
+      const base = { ...job, speed: 0, activePieces: 0 };
+      if (job.status === "starting" || job.status === "downloading") {
+        return { ...base, status: "cancelled" as const, error: undefined };
+      }
+      if (job.status === "cancelled" || job.status === "error") return base;
+      if (job.status === "done") {
+        return process.env.EXPO_OS === "web" ? { ...base, savedUri: undefined } : base;
+      }
+      return { ...base, status: "error" as const, error: job.error ?? "Download stopped." };
+    });
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: { name: string; data: string } | null = null;
+let savedStatus = "";
+
+/** Saves the job list through deviceStorage. Status changes save at once; progress saves are batched. */
+const downloadStorage: PersistStorage<JobsState> = {
+  async getItem(name): Promise<StorageValue<JobsState> | null> {
+    const raw = await deviceStorage.getItem(name);
+    if (raw === null) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object" || !("state" in saved)) return null;
+    return saved as StorageValue<JobsState>;
+  },
+  setItem(name, value) {
+    const data = JSON.stringify(value);
+    const status = value.state.jobs.map((j) => `${j.id}:${j.status}:${j.error ?? ""}`).join("|");
+    pendingSave = { name, data };
+    if (status !== savedStatus) {
+      savedStatus = status;
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      const payload = pendingSave;
+      pendingSave = null;
+      return deviceStorage.setItem(payload.name, payload.data);
+    }
+    if (!saveTimer) {
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        const payload = pendingSave;
+        pendingSave = null;
+        if (payload) void deviceStorage.setItem(payload.name, payload.data).catch((e) => console.warn("Could not save downloads", e));
+      }, 750);
+    }
+  },
+  removeItem(name) {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    pendingSave = null;
+    return deviceStorage.removeItem(name);
+  },
+};
+
+export const useDownloads = create<JobsState>()(
+  persist(
+    (set) => ({
+      jobs: [],
+      patch: (id, p) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...p } : j)) })),
+      add: (job) => set((s) => ({ jobs: [job, ...s.jobs] })),
+      remove: (id) => set((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) })),
+    }),
+    {
+      name: "downloads-storage",
+      storage: downloadStorage,
+      partialize: (s) => ({ jobs: s.jobs }) as JobsState,
+      merge: (persisted, current) => {
+        const savedJobs = (persisted as { jobs?: unknown } | undefined)?.jobs;
+        if (!Array.isArray(savedJobs)) return current;
+        const restored = restoreDownloadJobs(savedJobs as DownloadJob[]);
+        if (restored.length === 0) return current;
+        const ids = new Set(restored.map((j) => j.id));
+        return { ...current, jobs: [...current.jobs.filter((j) => !ids.has(j.id)), ...restored] };
+      },
+    },
+  ),
+);
 
 const controllers = new Map<string, AbortController>();
 

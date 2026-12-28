@@ -1,6 +1,6 @@
 jest.mock("expo-file-system", () => ({}));
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
-import { partFileName, segmentFileName, splitRanges } from "@/lib/downloader";
+import { partFileName, restoreDownloadJobs, segmentFileName, splitRanges } from "@/lib/downloader";
 import { Sha256, sha256Hex } from "@/lib/sha256";
 import { customSchemeUrl } from "@/lib/sideload";
 
@@ -37,6 +37,32 @@ test("piece files have distinct stable names per index", () => {
     segmentFileName("app.ipa", "https://example.com/app.ipa", 1),
   );
 });
+test("restored jobs turn stopped downloads into cancellable retries", () => {
+  const base = {
+    id: "job-1",
+    appId: "app-1",
+    url: "https://example.com/app.ipa",
+    fileName: "app.ipa",
+    status: "downloading" as const,
+    total: 100,
+    received: 40,
+    speed: 25,
+    pieces: 4,
+    activePieces: 2,
+    rangeSupported: true,
+  };
+  const [stopped] = restoreDownloadJobs([base]);
+  expect(stopped.status).toBe("cancelled");
+  expect(stopped.received).toBe(40);
+  expect(stopped.speed).toBe(0);
+  expect(stopped.activePieces).toBe(0);
+
+  const [failed] = restoreDownloadJobs([{ ...base, status: "error", error: "Network lost" }]);
+  expect(failed.status).toBe("error");
+  expect(failed.error).toBe("Network lost");
+  expect(failed.received).toBe(40);
+});
+
 test("custom scheme", () => {
   expect(customSchemeUrl("my://x?u={url}", "https://a/b c")).toBe("my://x?u=https%3A%2F%2Fa%2Fb%20c");
   expect(customSchemeUrl("nope", "x")).toBeNull();

@@ -15,7 +15,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 | App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. |
 | Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
 | GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
-| Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. Keeps partial files and saved pieces so a failed or cancelled download can resume, and checks the file size and SHA-256 hash when the release provides them. |
+| Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. Keeps partial files and saved pieces, and saves the job list on the device so failed or cancelled jobs and their Retry button stay after a restart. A resumed download continues from its saved bytes, and the finished file is checked for size and SHA-256 hash when the release provides them. |
 
 ## Build and run
 
