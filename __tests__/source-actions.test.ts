@@ -191,7 +191,6 @@ describe("removeSource", () => {
       apps: [],
       releases: [],
       removedAppIds: [CARD_ID, "github-app"],
-      removedAppIds: [CARD_ID, "github-app"],
       pinnedTopIds: [CARD_ID],
       hiddenTopIds: [CARD_ID],
       tracked: [{ appId: CARD_ID, currentVersion: "1.0.0", latestVersion: "1.0.0", hasUpdate: false, trackedAt: "2026-12-27T10:00:00Z" }],
@@ -205,3 +204,4 @@ describe("removeSource", () => {
     expect(state.hiddenTopIds).toEqual([]);
     expect(state.tracked).toEqual([]);
   });
+});
