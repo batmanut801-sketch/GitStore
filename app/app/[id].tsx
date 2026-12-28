@@ -19,6 +19,7 @@ import { FileTypeBadge } from "@/components/file-type-badge";
 import { releaseFileType } from "@/lib/file-types";
 import { LANGUAGES, targetLanguageName, translateText } from "@/lib/translate";
 import { latestRelease, useAppStore } from "@/store/useAppStore";
+import { useSourceStore } from "@/store/useSourceStore";
 
 export default function ProductScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -26,6 +27,8 @@ export default function ProductScreen() {
   const router = useRouter();
   const openSideload = useSideload();
   const app = useAppStore((s) => s.apps.find((a) => a.id === id));
+  const appSourceId = app?.sourceId;
+  const source = useSourceStore((s) => (appSourceId ? s.sources.find((x) => x.id === appSourceId) : undefined));
   const releases = useAppStore((s) => s.releases);
   const isTracked = useAppStore((s) => s.tracked.some((t) => t.appId === id));
   const trackedEntry = useAppStore((s) => s.tracked.find((t) => t.appId === id));
@@ -73,6 +76,7 @@ export default function ProductScreen() {
   }
 
   const release = latestRelease(releases, app.id);
+  const isSource = Boolean(app.sourceId);
   const sameCat = useAppStore.getState().apps.filter((a) => a.category === app.category && a.rank <= app.rank).length;
   const hasUpdate = Boolean(trackedEntry?.hasUpdate && release);
   const readme = cleanMarkdown(app.description);
@@ -149,7 +153,7 @@ export default function ProductScreen() {
   };
 
   const onShare = async () => {
-    const link = `https://github.com/${app.repo}`;
+    const link = isSource ? (source?.jsonURL || release?.ipaUrl || `https://github.com/${app.repo}`) : `https://github.com/${app.repo}`;
     try {
       await Share.share({ message: `${app.displayName} — ${link}`, url: link });
     } catch (e) {
@@ -164,23 +168,39 @@ export default function ProductScreen() {
     }
   };
 
-  const metrics: { top: string; mid: string; bot: string }[] = [
-    { top: `${formatCount(app.stars)}`, mid: "★", bot: "GITHUB STARS" },
-    { top: `#${sameCat}`, mid: "", bot: `IN ${app.category.toUpperCase()}` },
-    { top: "17+", mid: "", bot: "iOS 15.0+" },
-    { top: release?.fileSizeFormatted.replace(" MB", "") ?? "—", mid: "MB", bot: "SIZE" },
-    { top: app.license, mid: "", bot: "LICENSE" },
-  ];
+  const metrics: { top: string; mid: string; bot: string }[] = isSource
+    ? [
+        { top: release?.versionTag ?? "—", mid: "", bot: "VERSION" },
+        { top: `#${sameCat}`, mid: "", bot: `IN ${app.category.toUpperCase()}` },
+        { top: release?.fileSizeFormatted ?? "—", mid: "", bot: "SIZE" },
+        { top: app.license || "—", mid: "", bot: "DEVELOPER" },
+      ]
+    : [
+        { top: `${formatCount(app.stars)}`, mid: "★", bot: "GITHUB STARS" },
+        { top: `#${sameCat}`, mid: "", bot: `IN ${app.category.toUpperCase()}` },
+        { top: "17+", mid: "", bot: "iOS 15.0+" },
+        { top: release?.fileSizeFormatted.replace(" MB", "") ?? "—", mid: "MB", bot: "SIZE" },
+        { top: app.license, mid: "", bot: "LICENSE" },
+      ];
 
-  const info: [string, string][] = [
-    ["Provider", app.repo.split("/")[0]],
-    ["Size", release?.fileSizeFormatted ?? "—"],
-    ["File", release ? `${release.ipaName} (${releaseFileType(release).toUpperCase()})` : "—"],
-    ["Compatibility", "iOS 15.0 or later"],
-    ["Category", app.category],
-    ["GitHub Repository", app.repo],
-    ["SHA-256", release?.sha256 || "Not published"],
-  ];
+  const info: [string, string][] = isSource
+    ? [
+        ["Source", source?.name ?? app.repo],
+        ["Developer", app.license || "—"],
+        ["Size", release?.fileSizeFormatted ?? "—"],
+        ["File", release ? `${release.ipaName} (${releaseFileType(release).toUpperCase()})` : "—"],
+        ["Category", app.category],
+        ["SHA-256", release?.sha256 || "Not published"],
+      ]
+    : [
+        ["Provider", app.repo.split("/")[0]],
+        ["Size", release?.fileSizeFormatted ?? "—"],
+        ["File", release ? `${release.ipaName} (${releaseFileType(release).toUpperCase()})` : "—"],
+        ["Compatibility", "iOS 15.0 or later"],
+        ["Category", app.category],
+        ["GitHub Repository", app.repo],
+        ["SHA-256", release?.sha256 || "Not published"],
+      ];
 
   return (
     <View style={styles.root}>
@@ -208,7 +228,7 @@ export default function ProductScreen() {
           <AppIcon app={app} size={100} />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={styles.name} numberOfLines={2}>{app.displayName}</Text>
-            <Text style={styles.repo} numberOfLines={1} selectable>{app.repo}</Text>
+            <Text style={styles.repo} numberOfLines={1} selectable>{isSource ? `From ${source?.name ?? app.repo}` : app.repo}</Text>
             <Pressable onPress={() => setCatOpen(true)} accessibilityRole="button" accessibilityLabel={`Category: ${app.category}. Change category`} style={styles.catPill}>
               <Text style={styles.catPillText} numberOfLines={1}>Category: {app.category}</Text>
               <Ionicons name="chevron-down" size={14} color={Colors.accent} />
@@ -237,14 +257,40 @@ export default function ProductScreen() {
           </View>
         ) : null}
         <View style={styles.ghRow}>
-          <Pressable onPress={() => openUrl(`https://github.com/${app.repo}`)} accessibilityRole="link" accessibilityLabel="Open GitHub Source" style={styles.ghBtn}>
-            <Ionicons name="logo-github" size={20} color="#fff" />
-            <Text style={styles.ghText}>Open GitHub Source</Text>
-          </Pressable>
-          <Pressable onPress={() => openUrl(release?.releaseUrl || `https://github.com/${app.repo}/releases`)} accessibilityRole="link" accessibilityLabel="Open releases on GitHub" style={styles.relBtn}>
-            <Ionicons name="pricetag-outline" size={18} color={Colors.accent} />
-            <Text style={styles.relText}>Releases</Text>
-          </Pressable>
+          {isSource ? (
+            <>
+              <Pressable
+                onPress={() => (source ? router.push({ pathname: "/source/[id]", params: { id: source.id } }) : undefined)}
+                disabled={!source}
+                accessibilityRole="button"
+                accessibilityLabel="Open source"
+                style={[styles.ghBtn, !source && { opacity: 0.5 }]}
+              >
+                <Ionicons name="albums-outline" size={20} color="#fff" />
+                <Text style={styles.ghText}>Open Source</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push({ pathname: "/source-app", params: { sourceId: app.sourceId ?? "", appId: app.sourceAppId ?? "" } })}
+                accessibilityRole="button"
+                accessibilityLabel="Open all versions"
+                style={styles.relBtn}
+              >
+                <Ionicons name="list-outline" size={18} color={Colors.accent} />
+                <Text style={styles.relText}>All Versions</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable onPress={() => openUrl(`https://github.com/${app.repo}`)} accessibilityRole="link" accessibilityLabel="Open GitHub Source" style={styles.ghBtn}>
+                <Ionicons name="logo-github" size={20} color="#fff" />
+                <Text style={styles.ghText}>Open GitHub Source</Text>
+              </Pressable>
+              <Pressable onPress={() => openUrl(release?.releaseUrl || `https://github.com/${app.repo}/releases`)} accessibilityRole="link" accessibilityLabel="Open releases on GitHub" style={styles.relBtn}>
+                <Ionicons name="pricetag-outline" size={18} color={Colors.accent} />
+                <Text style={styles.relText}>Releases</Text>
+              </Pressable>
+            </>
+          )}
         </View>
         {msg ? <Text style={styles.msg} selectable>{msg}</Text> : null}
 

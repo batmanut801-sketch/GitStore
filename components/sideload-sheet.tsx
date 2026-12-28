@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Linking from "expo-linking";
@@ -15,6 +16,7 @@ import { releaseFileType } from "@/lib/file-types";
 import { cancelDownload, deleteDownload, formatBytes, saveOrShareDownload, startDownload, useDownloads } from "@/lib/downloader";
 import { methodLabel, OPEN_METHODS, type OpenMethod, schemeUrlFor } from "@/lib/sideload";
 import { latestRelease, useAppStore } from "@/store/useAppStore";
+import { useSourceStore } from "@/store/useSourceStore";
 
 const Ctx = createContext<(appId: string) => void>(() => undefined);
 export const useSideload = () => use(Ctx);
@@ -32,7 +34,10 @@ export function SideloadProvider({ children }: { children: ReactNode }) {
   const [sharing, setSharing] = useState(false);
   const [remember, setRemember] = useState<RememberMode>("once");
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const app = useAppStore((s) => s.apps.find((a) => a.id === appId));
+  const appSourceId = app?.sourceId;
+  const source = useSourceStore((s) => (appSourceId ? s.sources.find((x) => x.id === appSourceId) : undefined));
   const releases = useAppStore((s) => s.releases);
   const openWith = useAppStore((s) => s.openWith);
   const openWithByApp = useAppStore((s) => s.openWithByApp);
@@ -50,6 +55,15 @@ export function SideloadProvider({ children }: { children: ReactNode }) {
     setAppId(id);
   }, []);
   const close = useCallback(() => setAppId(null), []);
+
+  const openSource = useCallback(
+    (sourceId: string, sourceAppId?: string) => {
+      close();
+      if (sourceAppId) router.push({ pathname: "/source-app", params: { sourceId, appId: sourceAppId } });
+      else router.push({ pathname: "/source/[id]", params: { id: sourceId } });
+    },
+    [close, router],
+  );
 
   const openUrl = useCallback(async (url: string, failMsg: string) => {
     try {
@@ -242,8 +256,19 @@ export function SideloadProvider({ children }: { children: ReactNode }) {
                   <Text style={s.section}>More</Text>
                   <Pressable onPress={() => void shareFile(release.ipaUrl, release.ipaName)} accessibilityRole="button" style={s.action}><Ionicons name="share-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Share File</Text></Pressable>
                   <Pressable onPress={() => void copy(release.ipaUrl)} accessibilityRole="button" style={s.action}><Ionicons name="copy-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Copy file link</Text></Pressable>
-                  <Pressable testID="open-github-repo" onPress={() => void openUrl(`https://github.com/${app.repo}`, "Could not open GitHub.")} accessibilityRole="link" style={s.action}><Ionicons name="logo-github" size={22} color={Colors.accent} /><Text style={s.actionText}>Open repository on GitHub</Text></Pressable>
-                  <Pressable testID="open-github-release" onPress={() => void openUrl(release.releaseUrl || `https://github.com/${app.repo}/releases`, "Could not open GitHub.")} accessibilityRole="link" style={s.action}><Ionicons name="pricetag-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Open release on GitHub</Text></Pressable>
+                  {app.sourceId ? (
+                    <>
+                      {app.sourceAppId ? (
+                        <Pressable testID="open-source-versions" onPress={() => openSource(app.sourceId ?? "", app.sourceAppId)} accessibilityRole="button" style={s.action}><Ionicons name="list-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Open all versions</Text></Pressable>
+                      ) : null}
+                      <Pressable testID="open-source" onPress={() => openSource(app.sourceId ?? "")} accessibilityRole="button" style={s.action}><Ionicons name="albums-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Open {source?.name ?? "source"}</Text></Pressable>
+                    </>
+                  ) : (
+                    <>
+                      <Pressable testID="open-github-repo" onPress={() => void openUrl(`https://github.com/${app.repo}`, "Could not open GitHub.")} accessibilityRole="link" style={s.action}><Ionicons name="logo-github" size={22} color={Colors.accent} /><Text style={s.actionText}>Open repository on GitHub</Text></Pressable>
+                      <Pressable testID="open-github-release" onPress={() => void openUrl(release.releaseUrl || `https://github.com/${app.repo}/releases`, "Could not open GitHub.")} accessibilityRole="link" style={s.action}><Ionicons name="pricetag-outline" size={22} color={Colors.accent} /><Text style={s.actionText}>Open release on GitHub</Text></Pressable>
+                    </>
+                  )}
                 </>
               )}
               {sharing ? <ActivityIndicator color={Colors.accent} style={{ paddingTop: 8 }} /> : null}

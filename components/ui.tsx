@@ -71,8 +71,12 @@ export function MetaRow({ app, size, version, dark, fileType }: { app: IndexedAp
   return (
     <View style={styles.metaRow}>
       {fileType ? <FileTypeBadge type={fileType} onDark={dark} /> : null}
-      <Ionicons name="star" size={14} color={Colors.star} />
-      <Text style={[styles.metaText, { color: dark ? "#fff" : Colors.sub }]}>{formatCount(app.stars)}</Text>
+      {app.sourceId ? null : (
+        <>
+          <Ionicons name="star" size={14} color={Colors.star} />
+          <Text style={[styles.metaText, { color: dark ? "#fff" : Colors.sub }]}>{formatCount(app.stars)}</Text>
+        </>
+      )}
       {items.map((it) => (
         <View key={it.icon} style={styles.metaItem}>
           <View style={[styles.metaSep, { backgroundColor: dark ? "rgba(255,255,255,0.35)" : Colors.border }]} />
