@@ -13,7 +13,7 @@ jest.mock("@/lib/sources", () => ({
 
 import { refreshSourceData } from "@/lib/sources";
 import { sourceCardId, sourceCardsFor } from "@/lib/source-cards";
-import { syncSourceCards, useSourceStore } from "@/store/useSourceStore";
+import { refreshStaleSources, syncSourceCards, useSourceStore } from "@/store/useSourceStore";
 import { useAppStore } from "@/store/useAppStore";
 import type { Source } from "@/store/types";
 
@@ -153,6 +153,21 @@ describe("refreshAllSources", () => {
 
     expect(useAppStore.getState().apps.some((a) => a.id === CARD_ID)).toBe(true);
     expect(useAppStore.getState().tracked).toEqual([]);
+  });
+});
+
+describe("refreshStaleSources", () => {
+  it("refreshes only sources older than the age limit", async () => {
+    const fresh: Source = { ...OTHER, lastRefreshedAt: new Date().toISOString() };
+    useSourceStore.setState({ sources: [SOURCE, fresh] });
+    syncSourceCards();
+    mockRefresh.mockImplementation(async (source) => ({ ...source, lastRefreshedAt: new Date().toISOString() }));
+
+    const res = await refreshStaleSources();
+
+    expect(res).toEqual({ refreshed: 1, failed: 0 });
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(mockRefresh.mock.calls[0][0].id).toBe(SOURCE.id);
   });
 });
 

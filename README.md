@@ -6,7 +6,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 
 | Area | What it does |
 | --- | --- |
-| Today | Shows an app of the day, top open-source utilities, top starred releases and a spotlight card. Pull down to refresh from GitHub. |
+| Today | Shows an app of the day, top open-source utilities, top starred releases and a spotlight card. Pull down to refresh from GitHub and sources. Sources older than 24 hours refresh on their own when the app opens. |
 | Apps | Shows the saved catalog as cards, grouped by category, including apps from added sources. You can pick the top cards, search and filter the list. |
 | Search | Searches the local catalog as you type and queries GitHub repositories on demand. Auto-Add saves new results to the catalog, and Auto-Advance can keep loading pages. Filters cover file type, minimum stars and beta releases. File types can be added by hand, added all at once with Select All, or cleared with Remove All. |
 | Scanner | Scans GitHub topics from a monitored list, runs deep scans with configurable depth, scans a repository or link directly, and keeps a scan history. Supports import and export of topics, suggested searches and backups. |
@@ -15,7 +15,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 | App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. |
 | Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
 | GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
-| Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. |
+| Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. Keeps partial files so a failed or cancelled download can resume, and checks the file size and SHA-256 hash when the release provides them. |
 
 ## Build and run
 

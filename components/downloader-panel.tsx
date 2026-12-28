@@ -4,7 +4,7 @@ import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-nativ
 import { Colors } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { folderLocationLabel } from "@/lib/app-folder";
-import { cancelDownload, deleteDownload, formatBytes, saveOrShareDownload, useDownloads } from "@/lib/downloader";
+import { cancelDownload, deleteDownload, formatBytes, retryDownload, saveOrShareDownload, useDownloads } from "@/lib/downloader";
 import { useAppStore } from "@/store/useAppStore";
 
 const SPEED_PRESETS: { label: string; kbps: number }[] = [
@@ -114,7 +114,7 @@ export function DownloadsList() {
             <Text style={s.jobName} numberOfLines={1}>{j.fileName}</Text>
             <View style={s.bar}><View style={[s.fill, { width: `${Math.round(pct * 100)}%` }]} /></View>
             <Text style={s.hint}>
-              {j.status === "done" ? `Done · ${formatBytes(j.received)}`
+              {j.status === "done" ? `Done · ${formatBytes(j.received)}${j.check === "sha256" ? " · SHA-256 OK" : j.check === "size" ? " · Size OK" : ""}`
                 : j.status === "error" ? `Failed: ${j.error ?? "unknown error"}`
                   : j.status === "cancelled" ? "Cancelled"
                     : `${formatBytes(j.received)}${j.total ? ` of ${formatBytes(j.total)}` : ""} · ${formatBytes(j.speed)}/s · ${j.activePieces}/${j.pieces} pieces`}
@@ -129,7 +129,34 @@ export function DownloadsList() {
               {live ? (
                 <Pressable onPress={() => cancelDownload(j.id)} accessibilityRole="button" style={s.link}><Text style={[s.linkText, { color: Colors.danger }]}>Cancel</Text></Pressable>
               ) : (
-                <Pressable onPress={() => useDownloads.getState().remove(j.id)} accessibilityRole="button" style={s.link}><Text style={s.linkText}>Dismiss</Text></Pressable>
+                <>
+                  {j.status !== "done" ? (
+                    <Pressable
+                      testID="retry-download"
+                      onPress={() => retryDownload(j.id, () => {
+                        const st = useAppStore.getState();
+                        return { pieces: st.downloadPieces, speedLimitKbps: st.downloadSpeedLimitKbps };
+                      })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Retry ${j.fileName}`}
+                      style={s.link}
+                    >
+                      <Text style={s.linkText}>Retry</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => {
+                      if (j.status === "done") useDownloads.getState().remove(j.id);
+                      else {
+                        try { deleteDownload(j.id); } catch (e) { console.warn("Delete failed", e); }
+                      }
+                    }}
+                    accessibilityRole="button"
+                    style={s.link}
+                  >
+                    <Text style={s.linkText}>Dismiss</Text>
+                  </Pressable>
+                </>
               )}
             </View>
           </View>

@@ -135,7 +135,7 @@ export function SideloadProvider({ children }: { children: ReactNode }) {
         startDownload(appId, release.ipaUrl, release.ipaName, () => {
           const st = useAppStore.getState();
           return { pieces: st.downloadPieces, speedLimitKbps: st.downloadSpeedLimitKbps };
-        });
+        }, { expectedSize: release.fileSizeBytes, sha256: release.sha256 });
         return;
       }
       if (method === "browser") return openUrl(release.ipaUrl, "Could not open the download link.");

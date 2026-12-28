@@ -46,7 +46,7 @@ export default function SourceAppScreen() {
       startDownload(jobAppId, v.downloadURL, fileName, () => {
         const st = useAppStore.getState();
         return { pieces: st.downloadPieces, speedLimitKbps: st.downloadSpeedLimitKbps };
-      });
+      }, { expectedSize: v.size, sha256: v.sha256 });
       setNotice(null);
     },
     [app?.name, jobAppId],

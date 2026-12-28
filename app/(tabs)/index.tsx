@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSideload } from "@/components/sideload-sheet";
@@ -16,6 +16,7 @@ import { formatCount, formatNumber, headerDate } from "@/lib/format";
 import { isValidIpaRecord } from "@/lib/ipa-validation";
 import { useCatalog } from "@/lib/hooks";
 import { useAppStore } from "@/store/useAppStore";
+import { refreshAllSources, refreshStaleSources, useSourceStore } from "@/store/useSourceStore";
 
 const deltaArt = require("@/assets/design/delta-emulator-retro-game-art-0e75ee0c.jpg");
 const provArt = require("@/assets/design/provenance-emulator-controller-art-e2e2a864.jpg");
@@ -29,11 +30,21 @@ export default function TodayScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Refresh old sources when the app opens, after saved data is ready.
+  useEffect(() => {
+    const run = () => void refreshStaleSources().catch((e) => console.warn("Auto source refresh failed", e));
+    if (useSourceStore.persist.hasHydrated()) {
+      run();
+      return;
+    }
+    return useSourceStore.persist.onFinishHydration(() => run());
+  }, []);
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     setError(null);
     try {
-      await refreshIndex();
+      await Promise.all([refreshIndex(), refreshAllSources()]);
     } catch (e) {
       logGithubError("Refresh failed", e);
       setError(e instanceof Error ? e.message : "Could not refresh from GitHub.");

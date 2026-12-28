@@ -90,6 +90,28 @@ export const useSourceStore = create<SourceState>()(
 /** Fetches every saved source again and rebuilds its cards. */
 export const refreshAllSources = () => useSourceStore.getState().refreshAllSources();
 
+/** Sources older than this are refreshed by the app on its own. */
+export const SOURCE_AUTO_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+/** Fetches only sources that have not refreshed within the age limit. */
+export const refreshStaleSources = async (maxAgeMs = SOURCE_AUTO_REFRESH_MS): Promise<{ refreshed: number; failed: number }> => {
+  const now = Date.now();
+  const ids = useSourceStore
+    .getState()
+    .sources.filter((s) => {
+      const at = Date.parse(s.lastRefreshedAt);
+      return Number.isNaN(at) || now - at >= maxAgeMs;
+    })
+    .map((s) => s.id);
+  if (ids.length === 0) return { refreshed: 0, failed: 0 };
+  const results = await Promise.allSettled(ids.map((id) => useSourceStore.getState().refreshSource(id)));
+  const failed = results.filter((r) => r.status === "rejected").length;
+  results.forEach((r, i) => {
+    if (r.status === "rejected") console.warn("Auto source refresh failed", ids[i], r.reason);
+  });
+  return { refreshed: results.length - failed, failed };
+};
+
 /** Rebuilds one source's catalog cards and tracked versions in the main store. */
 const applySourceToCatalog = (source: Source, addMissingTracking: boolean): void => {
   const appStore = useAppStore.getState();
