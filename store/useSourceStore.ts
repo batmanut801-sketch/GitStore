@@ -85,9 +85,14 @@ const applySourceToCatalog = (source: Source, addMissingTracking: boolean): void
   if (tracked !== after.tracked) useAppStore.setState({ tracked });
 };
 
-/** Rebuilds the main catalog cards from every saved source. */
+/** Rebuilds the main catalog cards from every saved source without forcing untracked cards back. */
 export const syncSourceCards = (): void => {
-  for (const source of useSourceStore.getState().sources) applySourceToCatalog(source, true);
+  const sources = useSourceStore.getState().sources;
+  const active = new Set(sources.map((s) => s.id));
+  const appStore = useAppStore.getState();
+  const orphanIds = new Set(appStore.apps.filter((a) => a.sourceId && !active.has(a.sourceId)).map((a) => a.sourceId as string));
+  for (const id of orphanIds) appStore.clearSourceCards(id);
+  for (const source of sources) applySourceToCatalog(source, false);
 };
 
 // Saved sources and catalog cards hydrate separately; sync once both are ready.
