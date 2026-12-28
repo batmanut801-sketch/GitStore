@@ -8,6 +8,7 @@ import { findRepoIcon } from "@/lib/repo-icon";
 import { scanRepositoryHtml } from "@/lib/github-html";
 import { hasGithubSession } from "@/lib/session";
 import { GitHubError, NETWORK_MESSAGE } from "@/lib/github-errors";
+import { addLog } from "@/lib/activity-log";
 import { useGithubStatus } from "@/store/useGithubStatus";
 import type { Category, IndexedApp, IpaRelease, ScanItem } from "@/store/types";
 
@@ -88,16 +89,26 @@ const ghFetchCached = async <T>(path: string, explicitToken?: string): Promise<T
   return request;
 };
 
+/** A request that gets no answer in this time fails instead of holding a scan up. */
+const REQUEST_TIMEOUT_MS = 20000;
+
 const ghFetch = async <T>(path: string, explicitToken?: string): Promise<T> => {
   const token = explicitToken?.trim() || tokenProvider().trim() || undefined;
   const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
   if (token) headers.Authorization = `Bearer ${token}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, { headers });
+    res = await fetch(`${API}${path}`, { headers, signal: ctrl.signal });
   } catch (error) {
-    console.warn("GitHub request failed", error instanceof Error ? error.message : "network error");
-    throw new GitHubError(NETWORK_MESSAGE, 0, "network");
+    const timedOut = ctrl.signal.aborted;
+    const detail = timedOut ? "no answer in 20 s" : error instanceof Error ? error.message : "network error";
+    console.warn("GitHub request failed", detail);
+    addLog("warn", `GitHub request failed (${path.split("?")[0]}): ${detail}`);
+    throw new GitHubError(timedOut ? "GitHub did not answer in time." : NETWORK_MESSAGE, 0, "network");
+  } finally {
+    clearTimeout(timer);
   }
   const limit = Number(res.headers.get("x-ratelimit-limit"));
   const remaining = Number(res.headers.get("x-ratelimit-remaining"));
@@ -136,7 +147,9 @@ export const isRateLimitError = (e: unknown): e is GitHubError =>
 
 /** Expected GitHub refusals (rate limit / bad token) are warnings, not crashes. */
 export const logGithubError = (label: string, e: unknown): void => {
-  console.warn(label, e instanceof Error ? e.message : "error");
+  const message = e instanceof Error ? e.message : "error";
+  console.warn(label, message);
+  addLog("warn", `${label}: ${message}`);
 };
 
 export const RATE_LIMIT_MESSAGE =
@@ -247,11 +260,11 @@ const MAX_BODY_LINKS_PER_REPO = 4;
  * Files per release: the release assets, plus direct links written in the release notes
  * (files hosted elsewhere or not attached as assets). Pre-releases and older releases up to the depth are included.
  */
-const toIpaReleases = async (appId: string, releases: GhRelease[]): Promise<IpaRelease[]> => {
+/** `maxTags` stops the read after that many releases that carry a file; the newest one is enough for an update check. */
+const toIpaReleases = async (appId: string, releases: GhRelease[], maxTags = tagsWithFilesFor(releaseDepth)): Promise<IpaRelease[]> => {
   const out: IpaRelease[] = [];
   const types = getEnabledFileTypes();
   const exts = types.map((t) => fileTypeMeta(t).ext);
-  const maxTags = tagsWithFilesFor(releaseDepth);
   let tags = 0;
   let bodyLinks = 0;
   for (const r of releases) {
@@ -379,14 +392,29 @@ export const checkRateLimit = async (token?: string): Promise<void> => {
   await ghFetch<unknown>("/rate_limit", token);
 };
 
-/** Lightweight update check: one request for the repo's latest .ipa releases. */
-export const fetchIpaReleases = async (fullName: string, appId: string, token?: string): Promise<IpaRelease[]> => {
+/** Releases asked from GitHub by an update check: only the newest few, so the check stays small and fast. */
+export const UPDATE_RELEASES_PER_PAGE = 10;
+
+export interface FetchReleasesOptions {
+  /** Stop after this many releases that carry a file. */
+  maxTags?: number;
+  /** Releases asked from GitHub in one request. */
+  releasesPerPage?: number;
+}
+
+/** Lightweight update check: reads the repo's latest releases only. */
+export const fetchIpaReleases = async (
+  fullName: string,
+  appId: string,
+  token?: string,
+  options?: FetchReleasesOptions,
+): Promise<IpaRelease[]> => {
   const viaPage = async (): Promise<IpaRelease[]> =>
-    (await scanRepositoryHtml(fullName)).releases.map((r) => ({ ...r, appId }));
+    (await scanRepositoryHtml(fullName, "", { maxTags: 3, withIcon: false })).releases.map((r) => ({ ...r, appId }));
   // With only a browser sign-in (no token), read the releases page as the signed-in user: no API quota.
   if (!(token?.trim() || tokenProvider().trim()) && hasGithubSession()) return viaPage();
   try {
-    return await fetchIpaReleasesApi(fullName, appId, token);
+    return await fetchIpaReleasesApi(fullName, appId, token, options);
   } catch (e) {
     if (!isRateLimitError(e) || !hasGithubSession()) throw e;
     logGithubError("API refused, using signed-in releases page", e);
@@ -394,9 +422,15 @@ export const fetchIpaReleases = async (fullName: string, appId: string, token?: 
   }
 };
 
-const fetchIpaReleasesApi = async (fullName: string, appId: string, token?: string): Promise<IpaRelease[]> => {
-  const releases = await ghFetchCached<GhRelease[]>(`/repos/${fullName}/releases?per_page=${releaseDepth}`, token);
-  return await toIpaReleases(appId, releases);
+const fetchIpaReleasesApi = async (
+  fullName: string,
+  appId: string,
+  token?: string,
+  options?: FetchReleasesOptions,
+): Promise<IpaRelease[]> => {
+  const perPage = Math.min(100, Math.max(1, Math.floor(options?.releasesPerPage ?? releaseDepth)));
+  const releases = await ghFetchCached<GhRelease[]>(`/repos/${fullName}/releases?per_page=${perPage}`, token);
+  return await toIpaReleases(appId, releases, options?.maxTags);
 };
 
 const versionParts = (tag: string): number[] => (tag.match(/\d+/g) ?? []).map(Number);

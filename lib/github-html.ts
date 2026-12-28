@@ -16,13 +16,20 @@ import type { IndexedApp, IpaRelease, ScanItem } from "@/store/types";
 const WEB = "https://github.com";
 const HEADERS = { Accept: "text/html,application/xhtml+xml", "X-Requested-With": "XMLHttpRequest" };
 
+/** A page that gets no answer in this time fails instead of holding a scan up. */
+const HTML_TIMEOUT_MS = 20000;
+
 const getHtml = async (url: string): Promise<string> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HTML_TIMEOUT_MS);
   let res: Response;
   try {
     const cookie = getSessionCookieHeader();
-    res = await fetch(url, { headers: cookie ? { ...HEADERS, Cookie: cookie } : HEADERS, credentials: "include" });
+    res = await fetch(url, { headers: cookie ? { ...HEADERS, Cookie: cookie } : HEADERS, credentials: "include", signal: ctrl.signal });
   } catch {
-    throw new GitHubError(NETWORK_MESSAGE, 0, "network");
+    throw new GitHubError(ctrl.signal.aborted ? "GitHub did not answer in time." : NETWORK_MESSAGE, 0, "network");
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 429) throw new GitHubError("GitHub is slowing page requests. Try again in a moment.", 429, "rate");
   if (res.status === 404) throw new GitHubError("Page not found on GitHub.", 404);
@@ -86,8 +93,15 @@ const toBytes = (text: string): number => {
 
 const decode = (s: string): string => s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
+export interface HtmlScanOptions {
+  /** Release asset pages to read after the releases page (newest first). Defaults to 3. */
+  maxTags?: number;
+  /** Also look up the repository's icon (extra requests). Defaults to true. */
+  withIcon?: boolean;
+}
+
 /** Scans a repo's public releases page for .ipa downloads. */
-export const scanRepositoryHtml = async (fullName: string, queryHint = ""): Promise<ScanItem> => {
+export const scanRepositoryHtml = async (fullName: string, queryHint = "", options: HtmlScanOptions = {}): Promise<ScanItem> => {
   const [owner, name] = fullName.split("/");
   const page = await getHtml(`${WEB}/${fullName}/releases`);
   const tags: string[] = [];
@@ -126,7 +140,7 @@ export const scanRepositoryHtml = async (fullName: string, queryHint = ""): Prom
     });
   };
   if (tags.length === 0) parseAssets(page, "latest");
-  for (const tag of tags.slice(0, 3)) {
+  for (const tag of tags.slice(0, options.maxTags ?? 3)) {
     try {
       parseAssets(await getHtml(`${WEB}/${fullName}/releases/expanded_assets/${encodeURIComponent(tag)}`), tag);
     } catch (e) {
@@ -158,7 +172,9 @@ export const scanRepositoryHtml = async (fullName: string, queryHint = ""): Prom
   };
   const links = extractStoreLinks(page, desc);
   if (links.length > 0) app.storeLinks = links;
-  const icon = await findRepoIcon(fullName);
-  if (icon) app.iconUrl = icon;
+  if (options.withIcon !== false) {
+    const icon = await findRepoIcon(fullName);
+    if (icon) app.iconUrl = icon;
+  }
   return { app, releases };
 };

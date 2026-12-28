@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { PersistStorage, StorageValue } from 'zustand/middleware';
+import { addLog } from '@/lib/activity-log';
 import { deviceStorage } from './deviceStorage';
 
 export interface StorageStatus {
@@ -35,8 +36,55 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * SQLite on iOS and Android, the browser's storage on web (store/deviceStorage.ts).
  */
 export function appStorage<S>(): PersistStorage<S> {
-  let writes: Promise<void> = Promise.resolve();
-  let pending = 0;
+  interface SaveJob {
+    name: string;
+    value: StorageValue<S>;
+    waiters: (() => void)[];
+  }
+
+  // All writes run one after another. Only the newest value waits to be written: a value
+  // that a newer one replaces is never turned into text or written, so a long scan does
+  // not keep one copy of the whole store for every change in memory.
+  let chain: Promise<void> = Promise.resolve();
+  let pending: SaveJob | null = null;
+  let scheduled = false;
+
+  const flush = async (): Promise<void> => {
+    scheduled = false;
+    const job = pending;
+    pending = null;
+    if (!job) {
+      useStorageStatus.setState({ saving: false });
+      return;
+    }
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(job.value);
+    } catch (error) {
+      console.warn('Could not save app data', error);
+      addLog('error', `Could not save app data: ${error instanceof Error ? error.message : 'unknown error'}`);
+      useStorageStatus.setState({ saveFailed: true });
+      job.waiters.forEach((done) => done());
+      if (!pending) useStorageStatus.setState({ saving: false });
+      return;
+    }
+    try {
+      await deviceStorage.setItem(job.name, serialized);
+      useStorageStatus.setState({ saveFailed: false });
+    } catch (error) {
+      console.warn('Could not save app data', error);
+      addLog('error', `Could not save app data: ${error instanceof Error ? error.message : 'unknown error'}`);
+      useStorageStatus.setState({ saveFailed: true });
+    }
+    job.waiters.forEach((done) => done());
+    if (!pending) useStorageStatus.setState({ saving: false });
+  };
+
+  const schedule = (): void => {
+    if (scheduled) return;
+    scheduled = true;
+    chain = chain.then(flush);
+  };
 
   return {
     async getItem(name) {
@@ -52,29 +100,24 @@ export function appStorage<S>(): PersistStorage<S> {
     setItem(name, value) {
       // Data that has not been read is still on the device: never save over it.
       // This also skips persist's own save after a migration; the next change saves it.
-      if (useStorageStatus.getState().phase !== 'ready') return writes;
-      const serialized = JSON.stringify(value);
-      pending += 1;
-      useStorageStatus.setState({ saving: true });
-      // One write at a time, so a slow save cannot replace a newer one.
-      writes = writes.then(async () => {
-        try {
-          await deviceStorage.setItem(name, serialized);
-          useStorageStatus.setState({ saveFailed: false });
-        } catch (error) {
-          console.warn('Could not save app data', error);
-          useStorageStatus.setState({ saveFailed: true });
-        } finally {
-          pending -= 1;
-          useStorageStatus.setState({ saving: pending > 0 });
+      if (useStorageStatus.getState().phase !== 'ready') return chain;
+      const result = new Promise<void>((resolve) => {
+        if (pending) {
+          pending.name = name;
+          pending.value = value;
+          pending.waiters.push(resolve);
+        } else {
+          pending = { name, value, waiters: [resolve] };
         }
       });
-      return writes;
+      useStorageStatus.setState({ saving: true });
+      schedule();
+      return result;
     },
     removeItem(name) {
       // After the saves already asked for, or one of them would bring the data back.
-      const removed = writes.then(() => deviceStorage.removeItem(name));
-      writes = removed.catch(() => {
+      const removed = chain.then(() => deviceStorage.removeItem(name));
+      chain = removed.catch(() => {
         // The caller gets the failure. Later saves must still run.
       });
       return removed;

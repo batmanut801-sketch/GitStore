@@ -11,10 +11,24 @@ import { AppIcon, EmptyState, GetButton, ScreenTitle, SectionHeader } from "@/co
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { cleanMarkdown, formatDate, timeAgo } from "@/lib/format";
+import { addLog, clearLog, type LogLevel, useActivityLog } from "@/lib/activity-log";
 import type { IndexedApp, IpaRelease, TrackedApp } from "@/store/types";
 import { latestRelease, useAppStore } from "@/store/useAppStore"; import { refreshAllSources } from "@/store/useSourceStore";
 
 let autoChecked = false;
+
+const LOG_TIME = (at: number): string => {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+const LOG_COLOR: Record<LogLevel, string> = {
+  info: Colors.sub,
+  ok: Colors.green,
+  warn: Colors.star,
+  error: Colors.danger,
+};
 
 interface SwipeRowProps {
   id: string;
@@ -94,6 +108,8 @@ export default function UpdatesScreen() {
   const progress = useAppStore((s) => s.checkProgress);
   const untrack = useAppStore((s) => s.untrack);
   const applyUpdate = useAppStore((s) => s.applyUpdate);
+  const logEntries = useActivityLog((s) => s.entries);
+  const shownLog = logEntries.slice(0, 60);
 
   const entries = useMemo<Entry[]>(
     () => {
@@ -122,6 +138,7 @@ export default function UpdatesScreen() {
       if (sourcesResult.failed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed, ${sourcesResult.failed} failed.`); else if (sourcesResult.refreshed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed.`); else if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
     } catch (e) {
       console.error("Update scan failed", e);
+      addLog("error", `Update scan failed: ${e instanceof Error ? e.message : "unknown error"}`);
     }
   }, [runCheck]);
 
@@ -182,6 +199,26 @@ export default function UpdatesScreen() {
           ) : null}
         </>
       )}
+      <SectionHeader
+        title="Activity Log"
+        right={
+          <Pressable onPress={clearLog} disabled={logEntries.length === 0} accessibilityRole="button" accessibilityLabel="Clear activity log" style={[styles.logClear, logEntries.length === 0 && { opacity: 0.4 }]} hitSlop={6}>
+            <Text style={styles.logClearText}>Clear</Text>
+          </Pressable>
+        }
+      />
+      {shownLog.length === 0 ? (
+        <Text style={styles.none}>No activity yet. Update checks write each step here.</Text>
+      ) : (
+        <View style={styles.card}>
+          {shownLog.map((e, i) => (
+            <View key={e.id} style={[styles.logRow, i < shownLog.length - 1 && styles.div]}>
+              <Text style={styles.logTime}>{LOG_TIME(e.at)}</Text>
+              <Text style={[styles.logText, { color: LOG_COLOR[e.level] }]} selectable>{e.text}</Text>
+            </View>
+          ))}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -205,4 +242,9 @@ const styles = StyleSheet.create({
   none: { fontFamily: Fonts.regular, fontSize: 15, color: Colors.sub, paddingHorizontal: SCREEN_PAD },
   swipe: { width: 88, backgroundColor: Colors.danger, alignItems: "center", justifyContent: "center", gap: 2 },
   swipeText: { fontFamily: Fonts.semiBold, fontSize: 12, color: "#fff" },
+  logClear: { minHeight: 32, justifyContent: "center", paddingHorizontal: 12, borderRadius: Radius.pill, backgroundColor: Colors.card },
+  logClearText: { fontFamily: Fonts.semiBold, fontSize: 13, color: Colors.accent },
+  logRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  logTime: { fontFamily: Fonts.medium, fontSize: 11, lineHeight: 16, color: Colors.tertiary, fontVariant: ["tabular-nums"] },
+  logText: { flex: 1, fontFamily: Fonts.regular, fontSize: 12, lineHeight: 16 },
 });

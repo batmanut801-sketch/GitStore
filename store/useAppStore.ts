@@ -17,7 +17,9 @@ import {
   setReleaseDepth,
   TOPIC_PAGE_SIZE,
   setTokenProvider,
+  UPDATE_RELEASES_PER_PAGE,
 } from "@/lib/github";
+import { addLog } from "@/lib/activity-log";
 import { findDeadApps, type DeadLinkProgress } from "@/lib/dead-links";
 import { DEFAULT_FILE_TYPES, isPrerelease, matchesFilter, normalizeFileType, setEnabledFileTypes } from "@/lib/file-types";
 import { sanitizeOpenPreference, sanitizeOpenWithByApp } from "@/lib/sideload";
@@ -507,6 +509,12 @@ const recordHistoryBatch = (s: AppState, entries: Omit<ScannedLinkEntry, "id" | 
 
 /** Repositories read at once; keeps the JS thread and the network from being flooded. */
 const SCAN_CONCURRENCY = 6;
+
+/** Update checks run at once. Each check reads only the newest releases of one repo. */
+const UPDATE_CONCURRENCY = 8;
+
+/** Results are applied and saved together in groups of this size, not once per app. */
+const UPDATE_BATCH = 8;
 
 async function runTopicScan(update: StoreSet, get: () => AppState, topics: string[], pages = 1): Promise<number> {
   update((s) => ({ scanError: null, historySkipped: 0, scanner: { ...s.scanner, isScanning: true } }));
@@ -1012,60 +1020,137 @@ export const useAppStore = create<AppState>()(
           const last = t.lastCheckedAt ? Date.parse(t.lastCheckedAt) : Number.NaN;
           return Number.isNaN(last) || now - last >= SCAN_COOLDOWN_MS || last > now;
         });
+        if (targets.length === 0) {
+          set({ tracked: all, updatesError: null, checkProgress: { done: 0, total: 0 } });
+          addLog("info", "Update scan skipped: every tracked app was checked in the last 24 hours.");
+          return 0;
+        }
+        const startedAt = Date.now();
+        const appById = new Map(get().apps.map((a) => [a.id, a]));
         set({ checkingUpdates: true, updatesError: null, tracked: all, checkProgress: { done: 0, total: targets.length } });
+        addLog("info", `Update scan started for ${targets.length} tracked apps.`);
         let failure: string | null = null;
         let stopped = false;
         let cursor = 0;
+        let done = 0;
+        let failed = 0;
+        let updated = 0;
+
+        interface Outcome {
+          appId: string;
+          repo: string;
+          checkedAt: string;
+          rels?: IpaRelease[];
+          error?: string;
+          rateLimited?: boolean;
+        }
+        let pending: Outcome[] = [];
+
+        const apply = (batch: Outcome[]): void => {
+          if (batch.length === 0) return;
+          set((s) => {
+            const withRels = batch.filter((o) => o.rels);
+            let releases = s.releases;
+            if (withRels.length > 0) {
+              releases = [...s.releases];
+              for (const o of withRels) {
+                for (const r of o.rels ?? []) {
+                  const i = releases.findIndex((x) => x.id === r.id);
+                  if (i >= 0) releases[i] = r;
+                  else releases.push(r);
+                }
+              }
+            }
+            const byApp = new Map<string, Outcome>();
+            for (const o of batch) byApp.set(o.appId, o);
+            const tracked = s.tracked.map((x) => {
+              const o = byApp.get(x.appId);
+              // A rate limit or token problem leaves the app unchecked, so the next scan tries it again.
+              if (!o || o.rateLimited) return x;
+              if (!o.rels) return { ...x, lastCheckedAt: o.checkedAt };
+              const latest = latestRelease(releases, x.appId);
+              if (!latest) return { ...x, lastCheckedAt: o.checkedAt };
+              return {
+                ...x,
+                latestVersion: latest.versionTag,
+                hasUpdate: isNewerRelease(latest, { version: x.currentVersion, publishedAt: x.currentPublishedAt }),
+                lastCheckedAt: o.checkedAt,
+              };
+            });
+            return {
+              releases,
+              tracked,
+              checkProgress: { ...s.checkProgress, done: Math.min(s.checkProgress.total, s.checkProgress.done + batch.length) },
+            };
+          });
+          const state = get();
+          for (const o of batch) {
+            const t = state.tracked.find((x) => x.appId === o.appId);
+            if (o.rateLimited) {
+              addLog("error", `${o.repo}: rate limit — ${o.error ?? "try again later"}`);
+            } else if (o.error) {
+              addLog("warn", `${o.repo}: check failed — ${o.error}`);
+            } else if (t?.hasUpdate && t.latestVersion !== t.currentVersion) {
+              updated += 1;
+              addLog("ok", `${o.repo}: update available ${t.currentVersion || "—"} → ${t.latestVersion}`);
+            } else {
+              addLog("info", `${o.repo}: up to date${t?.latestVersion ? ` (${t.latestVersion})` : ""}`);
+            }
+          }
+        };
+
+        const flush = async (): Promise<void> => {
+          if (pending.length === 0) return;
+          const batch = pending;
+          pending = [];
+          apply(batch);
+        };
+
         const worker = async () => {
           while (!stopped && cursor < targets.length) {
             const t = targets[cursor];
             cursor += 1;
-            const app = get().apps.find((a) => a.id === t.appId);
-            try {
-              if (app) {
-                const rels = await fetchIpaReleases(app.repo, app.id, token);
-                const checkedAt = new Date().toISOString();
-                set((s) => {
-                  const releases = [...s.releases];
-                  for (const r of rels) {
-                    const i = releases.findIndex((x) => x.id === r.id);
-                    if (i >= 0) releases[i] = r;
-                    else releases.push(r);
-                  }
-                  const latest = latestRelease(releases, t.appId);
-                  return {
-                    releases,
-                    tracked: s.tracked.map((x) => {
-                      if (x.appId !== t.appId) return x;
-                      if (!latest) return { ...x, lastCheckedAt: checkedAt };
-                      return {
-                        ...x,
-                        latestVersion: latest.versionTag,
-                        hasUpdate: isNewerRelease(latest, { version: x.currentVersion, publishedAt: x.currentPublishedAt }),
-                        lastCheckedAt: checkedAt,
-                      };
-                    }),
-                  };
+            const app = appById.get(t.appId);
+            const checkedAt = new Date().toISOString();
+            if (!app) {
+              pending.push({ appId: t.appId, repo: t.appId, checkedAt, error: "app not found in catalog" });
+              failed += 1;
+              done += 1;
+            } else {
+              try {
+                const rels = await fetchIpaReleases(app.repo, app.id, token, {
+                  maxTags: 1,
+                  releasesPerPage: UPDATE_RELEASES_PER_PAGE,
                 });
+                pending.push({ appId: t.appId, repo: app.repo, rels, checkedAt });
+                done += 1;
+              } catch (error) {
+                const message = error instanceof Error ? error.message : "unknown error";
+                // Missing repos and network hiccups leave the app unverified; only rate/token problems stop the scan.
+                if (isRateLimitError(error)) {
+                  pending.push({ appId: t.appId, repo: app.repo, checkedAt, rateLimited: true, error: message });
+                  failure = failure ?? message;
+                  stopped = true;
+                } else {
+                  pending.push({ appId: t.appId, repo: app.repo, checkedAt, error: message });
+                }
+                failed += 1;
+                done += 1;
               }
-            } catch (error) {
-              logGithubError("Update check failed", error);
-              // Missing repos and network hiccups leave the app unverified; only rate/token problems are shown.
-              if (isRateLimitError(error)) {
-                failure = failure ?? error.message;
-                stopped = true;
-              } else {
-                const checkedAt = new Date().toISOString();
-                set((s) => ({ tracked: s.tracked.map((x) => (x.appId === t.appId ? { ...x, lastCheckedAt: checkedAt } : x)) }));
-              }
-            } finally {
-              set((s) => ({ checkProgress: { ...s.checkProgress, done: Math.min(s.checkProgress.total, s.checkProgress.done + 1) } }));
             }
+            if (pending.length >= UPDATE_BATCH) await flush();
           }
         };
+
         try {
-          await Promise.all([worker(), worker(), worker(), worker()]);
+          await Promise.all(Array.from({ length: UPDATE_CONCURRENCY }, () => worker()));
         } finally {
+          await flush();
+          const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          addLog(
+            failure ? "warn" : "info",
+            `Update scan finished: ${done} checked, ${updated} with updates, ${failed} failed, ${secs} s${failure ? ` — stopped: ${failure}` : ""}.`,
+          );
           set({ checkingUpdates: false, updatesError: failure });
         }
         return targets.length;
