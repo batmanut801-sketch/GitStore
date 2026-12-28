@@ -27,6 +27,8 @@ export async function runUpdateSearch(): Promise<UpdateSearchResult> {
   const errors: string[] = [];
   if (scanResult.status === "fulfilled") {
     scanned = typeof scanResult.value === "number" && Number.isFinite(scanResult.value) ? scanResult.value : 0;
+    const scanError = useAppStore.getState().updatesError;
+    if (typeof scanError === "string" && scanError.trim()) errors.push(scanError.trim());
   } else {
     const message = errorMessage(scanResult.reason);
     errors.push(`Update scan failed: ${message}`);
@@ -51,8 +53,8 @@ export async function runUpdateSearch(): Promise<UpdateSearchResult> {
   let notice: string | null = null;
   if (sourcesFailed > 0) notice = `${sourcesRefreshed} sources refreshed, ${sourcesFailed} failed.`;
   else if (sourcesRefreshed > 0) notice = `${sourcesRefreshed} sources refreshed.`;
-  else if (errors.length > 0) notice = errors[0];
-  else if (scanned === 0) notice = "All tracked apps have already been scanned recently (Up to date).";
+  if (errors.length > 0) notice = notice ? `${notice} ${errors[0]}` : errors[0];
+  if (!notice && scanned === 0) notice = "All tracked apps have already been scanned recently (Up to date).";
 
   addLog("info", `Update search finished: ${scanned} tracked apps checked, ${sourcesRefreshed} sources refreshed, ${sourcesFailed} source errors.`);
   return { scanned, sourcesRefreshed, sourcesFailed, errors, notice };

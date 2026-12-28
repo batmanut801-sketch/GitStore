@@ -202,6 +202,36 @@ describe("runUpdateSearch", () => {
     expect(log).toContain("Update search finished");
   });
 
+  it("checks 500 tracked apps without an oversized log", async () => {
+    mockFetch(() =>
+      response([
+        {
+          tag_name: "v1.0.0",
+          name: "v1.0.0",
+          body: "",
+          published_at: "2026-01-01T00:00:00Z",
+          html_url: "https://github.com/example/app/releases/tag/v1.0.0",
+          assets: [{ name: "App.ipa", size: 1024, download_count: 0, browser_download_url: "https://github.com/example/app/releases/download/v1.0.0/App.ipa" }],
+        },
+      ]),
+    );
+    const manyApps = Array.from({ length: 500 }, (_, i) => app(`app-${i}`, `owner/repo-${i}`));
+    useAppStore.setState({
+      apps: manyApps,
+      releases: [],
+      tracked: manyApps.map((a) => tracked(a.id, "v1.0.0")),
+    });
+    useSourceStore.setState({ sources: [] });
+
+    const result = await runUpdateSearch();
+
+    expect(result.scanned).toBe(500);
+    expect(useAppStore.getState().checkingUpdates).toBe(false);
+    expect(useAppStore.getState().tracked).toHaveLength(500);
+    expect(useAppStore.getState().checkProgress).toEqual({ done: 500, total: 500 });
+    expect(useActivityLog.getState().entries.length).toBeLessThan(80);
+  }, 15000);
+
   it("formats and trims plain text log lines", () => {
     expect(formatLogLine({ at: 0, level: "error", text: "line one\nline two" })).toBe("1970-01-01T00:00:00.000Z [ERROR] line one line two\n");
     const text = `${"a".repeat(20)}\n${"b".repeat(80)}\n`;

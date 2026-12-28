@@ -542,10 +542,13 @@ const recordHistoryBatch = (s: AppState, entries: Omit<ScannedLinkEntry, "id" | 
 const SCAN_CONCURRENCY = 6;
 
 /** Update checks run at once. Each check reads only the newest releases of one repo. */
-const UPDATE_CONCURRENCY = 4;
+const UPDATE_CONCURRENCY = 8;
 
 /** Results are applied and saved together in groups of this size, not once per app. */
-const UPDATE_BATCH = 8;
+const UPDATE_BATCH = 20;
+
+/** Large scans keep only a short log so 500 apps do not flood the screen or the log file. */
+const UPDATE_LOG_LIMIT = 20;
 
 async function runTopicScan(update: StoreSet, get: () => AppState, topics: string[], pages = 1): Promise<number> {
   update((s) => ({ scanError: null, historySkipped: 0, scanner: { ...s.scanner, isScanning: true } }));
@@ -1086,6 +1089,9 @@ export const useAppStore = create<AppState>()(
           rateLimited?: boolean;
         }
         let pending: Outcome[] = [];
+        const verbose = targets.length <= UPDATE_LOG_LIMIT;
+        let loggedErrors = 0;
+        let loggedUpdates = 0;
 
         const apply = (batch: Outcome[]): void => {
           if (batch.length === 0) return;
@@ -1137,13 +1143,16 @@ export const useAppStore = create<AppState>()(
           for (const o of batch) {
             const t = state.tracked.find((x) => x.appId === o.appId);
             if (o.rateLimited) {
-              addLog("error", `${o.repo}: rate limit — ${o.error ?? "try again later"}`);
+              if (loggedErrors < UPDATE_LOG_LIMIT) addLog("error", `${o.repo}: rate limit — ${o.error ?? "try again later"}`);
+              loggedErrors += 1;
             } else if (o.error) {
-              addLog("warn", `${o.repo}: check failed — ${o.error}`);
+              if (loggedErrors < UPDATE_LOG_LIMIT) addLog("warn", `${o.repo}: check failed — ${o.error}`);
+              loggedErrors += 1;
             } else if (t?.hasUpdate && t.latestVersion !== t.currentVersion) {
               updated += 1;
-              addLog("ok", `${o.repo}: update available ${t.currentVersion || "—"} → ${t.latestVersion}`);
-            } else {
+              if (loggedUpdates < UPDATE_LOG_LIMIT) addLog("ok", `${o.repo}: update available ${t.currentVersion || "—"} → ${t.latestVersion}`);
+              loggedUpdates += 1;
+            } else if (verbose) {
               addLog("info", `${o.repo}: up to date${t?.latestVersion ? ` (${t.latestVersion})` : ""}`);
             }
           }

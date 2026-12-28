@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import * as Sharing from "expo-sharing";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Swipeable } from "react-native-gesture-handler";
@@ -11,7 +12,7 @@ import { AppIcon, EmptyState, GetButton, ScreenTitle, SectionHeader } from "@/co
 import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { cleanMarkdown, formatDate, timeAgo } from "@/lib/format";
-import { addLog, clearLog, type LogLevel, useActivityLog } from "@/lib/activity-log";
+import { addLog, clearLog, ensureLogFile, LOG_FILE_NAME, type LogLevel, useActivityLog } from "@/lib/activity-log";
 import { runUpdateSearch } from "@/lib/update-search";
 import type { IndexedApp, IpaRelease, TrackedApp } from "@/store/types";
 import { latestRelease, useAppStore } from "@/store/useAppStore";
@@ -106,6 +107,7 @@ export default function UpdatesScreen() {
   const checking = useAppStore((s) => s.checkingUpdates);
   const runCheck = useAppStore((s) => s.checkUpdates);
   const [notice, setNotice] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(40);
   const progress = useAppStore((s) => s.checkProgress);
   const untrack = useAppStore((s) => s.untrack);
   const applyUpdate = useAppStore((s) => s.applyUpdate);
@@ -135,6 +137,27 @@ export default function UpdatesScreen() {
   }, []);
   const pending = useMemo(() => entries.filter((e) => e.t.hasUpdate).sort(newestFirst), [entries, newestFirst]);
   const current = useMemo(() => entries.filter((e) => !e.t.hasUpdate).sort(newestFirst), [entries, newestFirst]);
+  const pendingShown = pending.slice(0, visibleLimit);
+  const currentShown = current.slice(0, visibleLimit);
+  const hiddenRows = Math.max(0, pending.length - pendingShown.length) + Math.max(0, current.length - currentShown.length);
+
+  const shareLog = useCallback(async () => {
+    try {
+      const uri = ensureLogFile();
+      if (!uri) {
+        setNotice(`Log file is not ready. Open Files > On My iPhone > GitStore > ${LOG_FILE_NAME}.`);
+        return;
+      }
+      if (!(await Sharing.isAvailableAsync())) {
+        setNotice(`Log file: Files > On My iPhone > GitStore > ${LOG_FILE_NAME}`);
+        return;
+      }
+      await Sharing.shareAsync(uri, { mimeType: "text/plain", UTI: "public.plain-text", dialogTitle: "Share GitStore log" });
+    } catch (e) {
+      addLog("error", `Could not share log file: ${e instanceof Error ? e.message : "unknown error"}`);
+      setNotice(`Could not share the log file. Open Files > On My iPhone > GitStore > ${LOG_FILE_NAME}.`);
+    }
+  }, []);
 
   const check = useCallback(async () => {
     setNotice(null);
@@ -195,24 +218,35 @@ export default function UpdatesScreen() {
           {pending.length === 0 ? (
             <Text style={styles.none}>Everything is up to date.</Text>
           ) : (
-            <View style={styles.card}>{pending.map((e, i) => <UpdateRow key={e.app.id} e={e} isPending last={i === pending.length - 1} onOpen={go} onUpdate={update} onUntrack={untrack} />)}</View>
+            <View style={styles.card}>{pendingShown.map((e, i) => <UpdateRow key={e.app.id} e={e} isPending last={i === pendingShown.length - 1} onOpen={go} onUpdate={update} onUntrack={untrack} />)}</View>
           )}
           {current.length > 0 ? (
             <>
               <SectionHeader title="Up to Date / Installed" />
-              <View style={styles.card}>{current.map((e, i) => <UpdateRow key={e.app.id} e={e} isPending={false} last={i === current.length - 1} onOpen={go} onUpdate={update} onUntrack={untrack} />)}</View>
+              <View style={styles.card}>{currentShown.map((e, i) => <UpdateRow key={e.app.id} e={e} isPending={false} last={i === currentShown.length - 1} onOpen={go} onUpdate={update} onUntrack={untrack} />)}</View>
             </>
+          ) : null}
+          {hiddenRows > 0 ? (
+            <Pressable onPress={() => setVisibleLimit((n) => n + 40)} accessibilityRole="button" accessibilityLabel="Show more tracked apps" style={styles.more} hitSlop={6}>
+              <Text style={styles.moreText}>Show more ({hiddenRows} more)</Text>
+            </Pressable>
           ) : null}
         </>
       )}
       <SectionHeader
         title="Activity Log"
         right={
-          <Pressable onPress={clearLog} disabled={logEntries.length === 0} accessibilityRole="button" accessibilityLabel="Clear activity log" style={[styles.logClear, logEntries.length === 0 && { opacity: 0.4 }]} hitSlop={6}>
-            <Text style={styles.logClearText}>Clear</Text>
-          </Pressable>
+          <View style={styles.logActions}>
+            <Pressable onPress={() => void shareLog()} accessibilityRole="button" accessibilityLabel="Share log file" style={styles.logClear} hitSlop={6}>
+              <Text style={styles.logClearText}>Share</Text>
+            </Pressable>
+            <Pressable onPress={clearLog} disabled={logEntries.length === 0} accessibilityRole="button" accessibilityLabel="Clear activity log" style={[styles.logClear, logEntries.length === 0 && { opacity: 0.4 }]} hitSlop={6}>
+              <Text style={styles.logClearText}>Clear</Text>
+            </Pressable>
+          </View>
         }
       />
+      <Text style={styles.logPath} selectable>Log file: Files › On My iPhone › GitStore › {LOG_FILE_NAME}</Text>
       {shownLog.length === 0 ? (
         <Text style={styles.none}>No activity yet. Update checks write each step here.</Text>
       ) : (
@@ -248,8 +282,12 @@ const styles = StyleSheet.create({
   none: { fontFamily: Fonts.regular, fontSize: 15, color: Colors.sub, paddingHorizontal: SCREEN_PAD },
   swipe: { width: 88, backgroundColor: Colors.danger, alignItems: "center", justifyContent: "center", gap: 2 },
   swipeText: { fontFamily: Fonts.semiBold, fontSize: 12, color: "#fff" },
+  logActions: { flexDirection: "row", alignItems: "center", gap: 4 },
   logClear: { minHeight: 32, justifyContent: "center", paddingHorizontal: 12, borderRadius: Radius.pill, backgroundColor: Colors.card },
   logClearText: { fontFamily: Fonts.semiBold, fontSize: 13, color: Colors.accent },
+  logPath: { fontFamily: Fonts.regular, fontSize: 12, color: Colors.sub, marginHorizontal: SCREEN_PAD, marginBottom: 8 },
+  more: { alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: 16, marginTop: 8 },
+  moreText: { fontFamily: Fonts.semiBold, fontSize: 13, color: Colors.accent },
   logRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   logTime: { fontFamily: Fonts.medium, fontSize: 11, lineHeight: 16, color: Colors.tertiary, fontVariant: ["tabular-nums"] },
   logText: { flex: 1, fontFamily: Fonts.regular, fontSize: 12, lineHeight: 16 },

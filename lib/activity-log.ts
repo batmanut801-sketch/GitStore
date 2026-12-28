@@ -1,5 +1,4 @@
-import { File } from "expo-file-system";
-import { getAppFolder } from "@/lib/app-folder";
+import { File, Paths } from "expo-file-system";
 import { create } from "zustand";
 import { deviceStorage } from "@/store/deviceStorage";
 
@@ -16,7 +15,7 @@ export interface LogEntry {
 const STORAGE_KEY = "gitstore-activity-log";
 const MAX_ENTRIES = 250;
 
-/** Plain text log file in the GitStore folder, visible in the Files app. */
+/** Plain text log file in the app's Documents folder, visible in the Files app as On My iPhone > GitStore. */
 export const LOG_FILE_NAME = "gitstore-log.txt";
 export const MAX_LOG_FILE_BYTES = 128 * 1024;
 
@@ -32,6 +31,12 @@ export const useActivityLog = create<ActivityLogState>()((set) => ({
   clear: () => {
     set({ entries: [] });
     void save();
+    try {
+      const file = getLogFile();
+      if (file?.exists) file.write("");
+    } catch {
+      // Clearing the on-screen log must still work if the file cannot be cleared.
+    }
   },
 }));
 
@@ -88,18 +93,14 @@ export const trimLogText = (text: string, maxChars = MAX_LOG_FILE_BYTES): string
 };
 
 let logFile: File | null = null;
-let logFileChecked = false;
-let pendingFileLines: string[] = [];
-let fileFlushQueued = false;
-let fileWrite: Promise<void> = Promise.resolve();
 
+/** Opens gitstore-log.txt directly in the app's Documents folder. */
 const getLogFile = (): File | null => {
-  if (logFileChecked) return logFile;
-  logFileChecked = true;
+  if (logFile) return logFile;
   if (process.env.EXPO_OS === "web") return null;
   try {
-    if (typeof File !== "function") return null;
-    const file = new File(getAppFolder(), LOG_FILE_NAME);
+    if (typeof File !== "function" || !Paths?.document) return null;
+    const file = new File(Paths.document, LOG_FILE_NAME);
     if (!file || typeof file.write !== "function") return null;
     logFile = file;
     return file;
@@ -109,36 +110,55 @@ const getLogFile = (): File | null => {
   }
 };
 
-const flushLogFile = (): Promise<void> => {
-  if (pendingFileLines.length === 0) return fileWrite;
-  const batch = pendingFileLines.join("");
-  pendingFileLines = [];
-  fileWrite = fileWrite.then(async () => {
-    const file = getLogFile();
-    if (!file) return;
-    try {
-      if (!file.exists) file.create({ intermediates: true });
-      if (file.size > MAX_LOG_FILE_BYTES) {
-        const old = await file.text();
-        file.write(trimLogText(typeof old === "string" ? old : ""));
-      }
-      file.write(batch, { append: true });
-    } catch (error) {
-      console.warn("Could not write log file", error);
-    }
-  });
-  return fileWrite;
+const ensureFileOnDisk = (file: File): boolean => {
+  try {
+    if (!file.exists) file.create({ intermediates: true });
+    return true;
+  } catch (error) {
+    console.warn("Could not create log file", error);
+    return false;
+  }
 };
 
-const queueLogFile = (line: string): void => {
-  pendingFileLines.push(line);
-  if (pendingFileLines.length > 500) pendingFileLines = pendingFileLines.slice(-500);
-  if (fileFlushQueued) return;
-  fileFlushQueued = true;
-  Promise.resolve().then(() => {
-    fileFlushQueued = false;
-    void flushLogFile();
-  });
+/** Writes one log line now, so it survives a crash that happens after this call. */
+const writeLogLine = (line: string): void => {
+  const file = getLogFile();
+  if (!file) return;
+  try {
+    if (!ensureFileOnDisk(file)) return;
+    if (file.size > MAX_LOG_FILE_BYTES) {
+      const old = file.textSync();
+      file.write(trimLogText(typeof old === "string" ? old : ""));
+    }
+    file.write(line, { append: true });
+  } catch (error) {
+    console.warn("Could not write log file", error);
+  }
+};
+
+/** Creates the log file and writes the lines already in memory. Returns its file URI, or null. */
+export const ensureLogFile = (): string | null => {
+  const file = getLogFile();
+  if (!file) return null;
+  try {
+    const existed = file.exists;
+    if (!ensureFileOnDisk(file)) return null;
+    if (!existed) {
+      const entries = useActivityLog.getState().entries;
+      if (entries.length > 0) {
+        const text = entries
+          .slice()
+          .reverse()
+          .map((entry) => formatLogLine(entry))
+          .join("");
+        file.write(trimLogText(text));
+      }
+    }
+    return file.uri;
+  } catch (error) {
+    console.warn("Could not prepare log file", error);
+    return null;
+  }
 };
 
 /** Adds one line. Lines are kept in memory, in the saved log, and appended to gitstore-log.txt. */
@@ -147,11 +167,7 @@ export const addLog = (level: LogLevel, text: string): void => {
   const entries = [entry, ...useActivityLog.getState().entries].slice(0, MAX_ENTRIES);
   useActivityLog.setState({ entries });
   scheduleSave();
-  try {
-    queueLogFile(formatLogLine(entry));
-  } catch (error) {
-    console.warn("Could not queue log line", error);
-  }
+  writeLogLine(formatLogLine(entry));
 };
 
 export const clearLog = (): void => useActivityLog.getState().clear();

@@ -16,7 +16,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 | Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
 | GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
 | Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. Keeps partial files and saved pieces, and saves the job list on the device so failed or cancelled jobs and their Retry button stay after a restart. A resumed download continues from its saved bytes, and the finished file is checked for size and SHA-256 hash when the release provides them. |
-| Log file | Writes a small plain text log to `gitstore-log.txt` in the GitStore folder. It records app start, update checks, source refreshes, downloads and errors, keeps the newest lines, and stays under 128 KB. |
+| Log file | Writes a small plain text log directly to `gitstore-log.txt` in the GitStore folder. It records app start, update checks, source refreshes, downloads and errors, keeps the newest lines, stays under 128 KB, and has a Share button in the Updates tab. |
 
 ## Build and run
 
@@ -55,7 +55,7 @@ npm run lint
 
 ## Log file
 
-GitStore writes a plain text log to `gitstore-log.txt` in its folder. On iPhone, open **Files → On My iPhone → GitStore → gitstore-log.txt** to read or share it. The log records app start, update checks, source refreshes, downloads and errors. Logging is on by default. The file keeps the newest lines and stays small (about 128 KB at most). Send this file after a crash or another problem so the cause can be checked.
+GitStore writes a plain text log to `gitstore-log.txt` in its Documents folder. On iPhone, open **Files → On My iPhone → GitStore → gitstore-log.txt** to read or share it. You can also open the **Updates** tab and tap **Share** under **Activity Log** to send the file. The log records app start, update checks, source refreshes, downloads and errors. Logging is on by default. The file keeps the newest lines and stays small (about 128 KB at most). Send this file after a crash or another problem so the cause can be checked.
 
 ## Project structure
 
