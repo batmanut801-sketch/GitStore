@@ -8,7 +8,6 @@
         "@expo-google-fonts/inter": "^0.4.2",
         "@expo/cli": "^57.0.22",
         "@expo/vector-icons": "^15.0.2",
-        "@fastshot/ai": "^1.4.0",
         "@radix-ui/react-dialog": "^1.1.15",
         "@react-native-async-storage/async-storage": "^2.2.0",
         "@react-native-community/datetimepicker": "9.1.0",
@@ -382,8 +381,6 @@
     "@expo/ws-tunnel": ["@expo/ws-tunnel@2.0.0", "", { "peerDependencies": { "ws": "^8.0.0" } }, "sha512-j+JfTRdCk820J9dU0sA2SqshQIKFOMo7ED84w9MJFcebfbNQgsLztEY/SABDkGnjatrW4xGqnUhVRxSBVyCkXw=="],
 
     "@expo/xcpretty": ["@expo/xcpretty@4.4.4", "", { "dependencies": { "@babel/code-frame": "^7.20.0", "chalk": "^4.1.0", "js-yaml": "^4.1.0" }, "bin": { "excpretty": "build/cli.js" } }, "sha512-4aQzz9vgxcNXFfo/iyNgDDYfsU5XGKKxWxZopw0cVotHiW+U8IJbIxMaxsINs6bHhtkG3StKNPcOrn3eBuxKPw=="],
-
-    "@fastshot/ai": ["@fastshot/ai@1.4.0", "", { "dependencies": { "babel-plugin-transform-inline-environment-variables": "^0.4.4" }, "peerDependencies": { "expo-file-system": ">=19.0.0", "react": "^19.0.0", "react-native": ">=0.70.0" } }, "sha512-SXZ3vvxjHkWg2+z4nD8vveLbxPmJ+v+KdV8sVuJhA68P/twUo1L8FK0aUZFqrI8SdlRqhL74b3xbk47ep/IrAA=="],
 
     "@humanfs/core": ["@humanfs/core@0.19.1", "", {}, "sha512-5DyQ4+1JEUzejeK1JGICcideyfUbGixgS9jNgex5nqkW+cY7WZhxBigmieN5Qnw9ZosSNVC9KQKyb+GUaGyKUA=="],
 

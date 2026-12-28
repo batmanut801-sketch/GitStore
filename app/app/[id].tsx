@@ -17,7 +17,7 @@ import { getBrowseList } from "@/lib/browse";
 import { useCatalog } from "@/lib/hooks";
 import { FileTypeBadge } from "@/components/file-type-badge";
 import { releaseFileType } from "@/lib/file-types";
-import { LANGUAGES, targetLanguageName, translateText } from "@/lib/translate";
+import { LANGUAGES, targetLanguageCode, targetLanguageName, translateText } from "@/lib/translate";
 import { latestRelease, useAppStore } from "@/store/useAppStore";
 import { useSourceStore } from "@/store/useSourceStore";
 
@@ -41,14 +41,12 @@ export default function ProductScreen() {
   const [translated, setTranslated] = useState<string | null>(null);
   const [showTranslated, setShowTranslated] = useState(false);
   const [translating, setTranslating] = useState(false);
-  const [translateError, setTranslateError] = useState<string | null>(null);
   const lang = useAppStore((s) => s.translateLanguage);
   const setLang = useAppStore((s) => s.setTranslateLanguage);
   const [langOpen, setLangOpen] = useState(false);
   const [notesTr, setNotesTr] = useState<string | null>(null);
   const [showNotesTr, setShowNotesTr] = useState(false);
   const [notesLoading, setNotesLoading] = useState(false);
-  const [notesError, setNotesError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [failedShots, setFailedShots] = useState<string[]>([]);
 
@@ -90,22 +88,27 @@ export default function ProductScreen() {
     setLangOpen(false);
     setTranslated(null);
     setShowTranslated(false);
-    setTranslateError(null);
     setNotesTr(null);
     setShowNotesTr(false);
-    setNotesError(null);
   };
 
   const translate = async () => {
     if (!readme) return;
     setTranslating(true);
-    setTranslateError(null);
     try {
-      setTranslated(await translateText(readme, targetLanguageName(lang), "app description"));
-      setShowTranslated(true);
+      const out = await translateText(readme, targetLanguageCode(lang));
+      if (out.trim()) {
+        setTranslated(out);
+        setShowTranslated(true);
+      } else {
+        setTranslated(null);
+        setShowTranslated(false);
+      }
     } catch (e) {
-      console.error(e);
-      setTranslateError(e instanceof Error ? e.message : "Translation failed.");
+      // Keep the original text quietly when translation fails.
+      console.warn("Description translation failed", e);
+      setTranslated(null);
+      setShowTranslated(false);
     } finally {
       setTranslating(false);
     }
@@ -119,13 +122,20 @@ export default function ProductScreen() {
   const translateNotes = async () => {
     if (!notesText) return;
     setNotesLoading(true);
-    setNotesError(null);
     try {
-      setNotesTr(await translateText(notesText, targetLanguageName(lang), "app release notes"));
-      setShowNotesTr(true);
+      const out = await translateText(notesText, targetLanguageCode(lang));
+      if (out.trim()) {
+        setNotesTr(out);
+        setShowNotesTr(true);
+      } else {
+        setNotesTr(null);
+        setShowNotesTr(false);
+      }
     } catch (e) {
-      console.error(e);
-      setNotesError(e instanceof Error ? e.message : "Translation failed.");
+      // Keep the original release notes quietly when translation fails.
+      console.warn("Release notes translation failed", e);
+      setNotesTr(null);
+      setShowNotesTr(false);
     } finally {
       setNotesLoading(false);
     }
@@ -319,13 +329,6 @@ export default function ProductScreen() {
                   <ActivityIndicator size="small" color={Colors.accent} />
                   <Text style={styles.more}>Translating…</Text>
                 </View>
-              ) : notesError ? (
-                <View style={styles.trRow} testID="notes-translate-error">
-                  <Text style={styles.trErr} numberOfLines={2}>Couldn't translate: {notesError}</Text>
-                  <Pressable onPress={() => void translateNotes()} testID="notes-translate-retry" accessibilityRole="button" hitSlop={8} style={styles.trBtn}>
-                    <Text style={styles.more}>Retry</Text>
-                  </Pressable>
-                </View>
               ) : notesText ? (
                 <Pressable onPress={onNotesPress} testID="notes-translate-button" accessibilityRole="button" hitSlop={8} style={styles.trBtn}>
                   <Ionicons name="language-outline" size={16} color={Colors.accent} />
@@ -375,13 +378,6 @@ export default function ProductScreen() {
             <View style={styles.trRow} testID="translate-loading">
               <ActivityIndicator size="small" color={Colors.accent} />
               <Text style={styles.more}>Translating…</Text>
-            </View>
-          ) : translateError ? (
-            <View style={styles.trRow} testID="translate-error">
-              <Text style={styles.trErr} numberOfLines={2}>Couldn't translate: {translateError}</Text>
-              <Pressable onPress={() => void translate()} testID="translate-retry" accessibilityRole="button" hitSlop={8} style={styles.trBtn}>
-                <Text style={styles.more}>Retry</Text>
-              </Pressable>
             </View>
           ) : readme ? (
             <View style={styles.trRow}>
@@ -471,7 +467,6 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: SCREEN_PAD, gap: 8, maxHeight: "70%" },
   langList: { flexGrow: 0 },
   langRow: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  trErr: { flex: 1, color: Colors.text, fontSize: 13 },
   h: { fontFamily: Fonts.bold, fontSize: 22, color: Colors.text },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   ver: { fontFamily: Fonts.semiBold, fontSize: 15, color: Colors.text },

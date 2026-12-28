@@ -25,21 +25,19 @@ module.exports = function (api) {
     plugins,
     overrides: [
       {
-        // Include @fastshot/* packages for env var inlining
+        // Include @fastshot/auth for auth env var inlining.
         // babel-preset-expo skips node_modules, so we need this override.
         // A function, not a RegExp: SDK 57's @expo/metro-config loads this
         // config without a filename to build its transform cache key, and
         // Babel rejects string/RegExp patterns in that case.
         include: (filename) =>
-          typeof filename === 'string' && /node_modules\/@fastshot\/(ai|auth)/.test(filename),
+          typeof filename === 'string' && /node_modules\/@fastshot\/auth/.test(filename),
         plugins: [
           [
             'transform-inline-environment-variables',
             {
               include: [
                 'EXPO_PUBLIC_PROJECT_ID',
-                'EXPO_PUBLIC_NEWELL_API_URL',
-                'EXPO_PUBLIC_NEWELL_APP_KEY',
                 'EXPO_PUBLIC_AUTH_BROKER_URL',
               ],
             },

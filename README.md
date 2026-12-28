@@ -12,7 +12,7 @@ GitStore is an iOS app that browses GitHub from your phone for open-source iOS a
 | Scanner | Scans GitHub topics from a monitored list, runs deep scans with configurable depth, scans a repository or link directly, and keeps a scan history. Supports import and export of topics, suggested searches and backups. |
 | Updates | Tracks apps in the catalog, checks GitHub for newer releases and shows a badge when updates are found. |
 | Sources | Adds third-party source repositories that publish a repo.json, by direct link or by GitHub repository (owner/repo or github.com URL). Checks common repo.json paths and the repository tree, and says when a repo has releases but no repo.json. Finds AltStore/SideStore source repositories on GitHub with the API. Lists each source's apps as cards; each app page shows its versions and a GET button for each IPA. Source apps also become catalog cards, so they appear in the Apps tab, top cards and search. Source cards show their source on the app page, open the source and its versions page, and get update alerts when a source refresh finds a newer version. Sources and their apps stay saved on the device, with Refresh and Remove for each source. |
-| App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. |
+| App page | Shows screenshots, description, release notes, release files and store links. Lets you translate text, change category, track the app or remove it. Translation uses the free Google Translate web endpoint with auto-detected source language and no API key. If translation fails, the original text stays on screen without an error message. |
 | Get sheet | Opens a release file with the built-in downloader, AltStore, SideStore, TrollStore, a custom URL scheme or the browser. |
 | GitHub access | Uses the public GitHub API without a token, or with an optional personal access token that is saved on the device. It can also read public release pages without using API quota. |
 | Downloader | Downloads files in 1 to 16 pieces in parallel, with an optional speed limit in KB/s. Keeps partial files and saved pieces, and saves the job list on the device so failed or cancelled jobs and their Retry button stay after a restart. A resumed download continues from its saved bytes, and the finished file is checked for size and SHA-256 hash when the release provides them. |
@@ -61,7 +61,7 @@ GitStore writes a plain text log to `gitstore-log.txt` in its Documents folder. 
 
 - `app/` – Expo Router screens, including the tabs `index` (Today), `apps`, `search`, `updates`, `scanner` and `sources`, plus the app detail page, source app list and source app detail page
 - `components/` – Shared UI, GitHub viewer, downloader panel, sideload sheet and modals
-- `lib/` – GitHub API and HTML scanning, search, downloader, backups, file types, store links, translation, source repo.json parsing/fetching and validation helpers
+- `lib/` – GitHub API and HTML scanning, search, downloader, backups, file types, store links, translation through the free Google Translate web endpoint, source repo.json parsing/fetching and validation helpers
 - `store/` – Zustand app store, seed data and device storage
 - `__tests__/` – Jest tests
 - `assets/` – App icons, images and design art
