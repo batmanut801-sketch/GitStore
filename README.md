@@ -53,7 +53,7 @@ Run the linter:
 npm run lint
 ```
 
-The **Build unsigned iOS IPA** workflow sets the app version to `1.0.<run_number>` and the build number to `<run_number>` on every build, uploads `GitStore.ipa` to release `ipa-1`, and shows the version and build in the GitHub release title, for example `GitStore 1.0.15 (15) (unsigned)`.
+The **Build unsigned iOS IPA** workflow sets the app version to `1.0.<run_number>` and the build number to `<run_number>` on every build. It publishes the build as GitHub release `1.0.<run_number>`, with title `GitStore 1.0.<run_number> (<run_number>) (unsigned)`. You can set an optional release tag when you start the workflow by hand.
 
 ## Log file
 
