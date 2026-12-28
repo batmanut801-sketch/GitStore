@@ -16,6 +16,7 @@ import { cleanMarkdown, formatCount, formatDate, timeAgo } from "@/lib/format";
 import { getBrowseList } from "@/lib/browse";
 import { useCatalog } from "@/lib/hooks";
 import { FileTypeBadge } from "@/components/file-type-badge";
+import { addLog } from "@/lib/activity-log";
 import { releaseFileType } from "@/lib/file-types";
 import { LANGUAGES, targetLanguageCode, targetLanguageName, translateText } from "@/lib/translate";
 import { latestRelease, useAppStore } from "@/store/useAppStore";
@@ -41,12 +42,14 @@ export default function ProductScreen() {
   const [translated, setTranslated] = useState<string | null>(null);
   const [showTranslated, setShowTranslated] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
   const lang = useAppStore((s) => s.translateLanguage);
   const setLang = useAppStore((s) => s.setTranslateLanguage);
   const [langOpen, setLangOpen] = useState(false);
   const [notesTr, setNotesTr] = useState<string | null>(null);
   const [showNotesTr, setShowNotesTr] = useState(false);
   const [notesLoading, setNotesLoading] = useState(false);
+  const [notesError, setNotesError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [failedShots, setFailedShots] = useState<string[]>([]);
 
@@ -88,27 +91,34 @@ export default function ProductScreen() {
     setLangOpen(false);
     setTranslated(null);
     setShowTranslated(false);
+    setTranslateError(null);
     setNotesTr(null);
     setShowNotesTr(false);
+    setNotesError(null);
   };
+
+  const errorDetail = (e: unknown): string => (e instanceof Error && e.message ? e.message : "unknown error");
 
   const translate = async () => {
     if (!readme) return;
+    const target = targetLanguageCode(lang);
+    const label = app.repo || app.displayName;
     setTranslating(true);
+    setTranslateError(null);
+    addLog("info", `Translate started: description (${label}) → ${target}.`);
     try {
-      const out = await translateText(readme, targetLanguageCode(lang));
-      if (out.trim()) {
-        setTranslated(out);
-        setShowTranslated(true);
-      } else {
-        setTranslated(null);
-        setShowTranslated(false);
-      }
+      const out = await translateText(readme, target);
+      if (!out.trim()) throw new Error("The translation came back empty.");
+      setTranslated(out);
+      setShowTranslated(true);
+      addLog("ok", `Translation applied: description (${label}) → ${target}.`);
     } catch (e) {
-      // Keep the original text quietly when translation fails.
+      const detail = errorDetail(e);
       console.warn("Description translation failed", e);
       setTranslated(null);
       setShowTranslated(false);
+      setTranslateError(`Translation failed: ${detail} Showing the original text.`);
+      addLog("error", `Translation failed: description (${label}) — ${detail}`);
     } finally {
       setTranslating(false);
     }
@@ -121,21 +131,24 @@ export default function ProductScreen() {
 
   const translateNotes = async () => {
     if (!notesText) return;
+    const target = targetLanguageCode(lang);
+    const label = app.repo || app.displayName;
     setNotesLoading(true);
+    setNotesError(null);
+    addLog("info", `Translate started: release notes (${label}) → ${target}.`);
     try {
-      const out = await translateText(notesText, targetLanguageCode(lang));
-      if (out.trim()) {
-        setNotesTr(out);
-        setShowNotesTr(true);
-      } else {
-        setNotesTr(null);
-        setShowNotesTr(false);
-      }
+      const out = await translateText(notesText, target);
+      if (!out.trim()) throw new Error("The translation came back empty.");
+      setNotesTr(out);
+      setShowNotesTr(true);
+      addLog("ok", `Translation applied: release notes (${label}) → ${target}.`);
     } catch (e) {
-      // Keep the original release notes quietly when translation fails.
+      const detail = errorDetail(e);
       console.warn("Release notes translation failed", e);
       setNotesTr(null);
       setShowNotesTr(false);
+      setNotesError(`Translation failed: ${detail} Showing the original text.`);
+      addLog("error", `Translation failed: release notes (${label}) — ${detail}`);
     } finally {
       setNotesLoading(false);
     }
@@ -335,6 +348,7 @@ export default function ProductScreen() {
                   <Text style={styles.more}>{notesTr && showNotesTr ? "Show Original" : notesTr ? "Show Translation" : "Translate"}</Text>
                 </Pressable>
               ) : null}
+              {notesError ? <Text style={styles.trErr} testID="notes-translate-error">{notesError}</Text> : null}
             </>
           ) : (
             <Text style={styles.sub}>No matching release file has been indexed for this repository yet.</Text>
@@ -388,6 +402,7 @@ export default function ProductScreen() {
             {langPicker}
             </View>
           ) : null}
+          {translateError ? <Text style={styles.trErr} testID="translate-error">{translateError}</Text> : null}
           {long ? (
             <Pressable onPress={() => setExpanded((v) => !v)} accessibilityRole="button" hitSlop={8}>
               <Text style={styles.more}>{expanded ? "less" : "more"}</Text>
@@ -463,6 +478,7 @@ const styles = StyleSheet.create({
   section: { paddingHorizontal: SCREEN_PAD, gap: 6 },
   trRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   trBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
+  trErr: { fontFamily: Fonts.regular, fontSize: 13, color: Colors.danger, lineHeight: 18 },
   modalWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" },
   sheet: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: SCREEN_PAD, gap: 8, maxHeight: "70%" },
   langList: { flexGrow: 0 },

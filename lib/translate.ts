@@ -101,31 +101,63 @@ export const splitTextForTranslation = (text: string, maxChars = MAX_TRANSLATE_C
   return chunks;
 };
 
-const parseGoogleResponse = (data: unknown): string => {
-  if (!Array.isArray(data) || !Array.isArray(data[0])) return "";
+export const buildTranslateRequestUrl = (targetCode: string): string =>
+  `${GOOGLE_TRANSLATE_URL}?client=gtx&sl=auto&tl=${encodeURIComponent(targetCode)}&dt=t`;
+
+/** Reads the nested Google reply: data[0] is a list of [translated, original, ...] parts. */
+export const parseGoogleResponse = (raw: string): string => {
+  let body = (raw || "").trim();
+  if (body.charCodeAt(0) === 0xfeff) body = body.slice(1).trim();
+  if (body.startsWith(")]}'")) body = body.replace(/^\)\]\}'\s*/, "");
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new Error("The translation reply was not valid JSON.");
+  }
+  if (!Array.isArray(data) || !Array.isArray(data[0]) || !data[0].some((part) => Array.isArray(part))) {
+    throw new Error("The translation reply had an unexpected format.");
+  }
   let out = "";
   for (const part of data[0]) {
     if (Array.isArray(part) && typeof part[0] === "string") out += part[0];
   }
-  return out;
+  const translated = out.trim();
+  if (!translated) throw new Error("The translation came back empty.");
+  return translated;
 };
 
 const translateChunk = async (chunk: string, targetCode: string): Promise<string> => {
-  const url =
-    `${GOOGLE_TRANSLATE_URL}?client=gtx&sl=auto&tl=${encodeURIComponent(targetCode)}&dt=t&q=${encodeURIComponent(chunk)}`;
+  const url = buildTranslateRequestUrl(targetCode);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(url, { method: "GET", headers: { Accept: "application/json" }, signal: ctrl.signal });
+    // Send the text in a POST body so long Chinese text never creates an oversized URL.
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15",
+      },
+      body: `q=${encodeURIComponent(chunk)}`,
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") throw new Error("The translation request timed out.");
+    throw new Error(e instanceof Error && e.message ? `Network error: ${e.message}` : "Network error.");
   } finally {
     clearTimeout(timer);
   }
   if (!res || !res.ok) throw new Error(`Translate request failed${res ? ` (${res.status})` : ""}.`);
-  const data: unknown = await res.json();
-  const translated = parseGoogleResponse(data).trim();
-  if (!translated) throw new Error("The translation came back empty.");
-  return translated;
+  let raw: string;
+  try {
+    raw = await res.text();
+  } catch {
+    throw new Error("Could not read the translation reply.");
+  }
+  return parseGoogleResponse(raw);
 };
 
 /**
