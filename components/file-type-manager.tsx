@@ -25,6 +25,12 @@ export function FileTypeManager() {
   );
   const submit = useCallback(() => add(value), [add, value]);
   const quick = useMemo(() => SUGGESTED.filter((t) => !fileTypes.includes(t)), [fileTypes]);
+  const selectAll = useCallback(() => {
+    for (const t of quick) add(t);
+  }, [quick, add]);
+  const removeAll = useCallback(() => {
+    for (const t of fileTypes) removeFileType(t);
+  }, [fileTypes, removeFileType]);
 
   return (
     <View style={styles.wrap}>
@@ -39,6 +45,32 @@ export function FileTypeManager() {
             </Pressable>
           </View>
         ))}
+      </View>
+      <View style={styles.bulkRow}>
+        <Pressable
+          testID="select-all-types"
+          onPress={selectAll}
+          disabled={quick.length === 0}
+          accessibilityRole="button"
+          accessibilityLabel="Select all suggested file types"
+          accessibilityState={{ disabled: quick.length === 0 }}
+          style={[styles.bulkBtn, quick.length === 0 && styles.bulkDisabled]}
+        >
+          <Ionicons name="checkmark-done" size={15} color={Colors.accent} />
+          <Text style={styles.bulkText}>Select All</Text>
+        </Pressable>
+        <Pressable
+          testID="remove-all-types"
+          onPress={removeAll}
+          disabled={fileTypes.length === 0}
+          accessibilityRole="button"
+          accessibilityLabel="Remove all file types"
+          accessibilityState={{ disabled: fileTypes.length === 0 }}
+          style={[styles.bulkBtn, fileTypes.length === 0 && styles.bulkDisabled]}
+        >
+          <Ionicons name="trash-outline" size={15} color={Colors.danger} />
+          <Text style={[styles.bulkText, { color: Colors.danger }]}>Remove All</Text>
+        </Pressable>
       </View>
       {quick.length > 0 ? (
         <View style={styles.chips}>
@@ -85,6 +117,10 @@ const styles = StyleSheet.create({
   tagText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.text },
   quick: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: Colors.accent },
   quickText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.accent },
+  bulkRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  bulkBtn: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 34, paddingHorizontal: 12, borderRadius: Radius.pill, backgroundColor: Colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: Colors.border },
+  bulkDisabled: { opacity: 0.4 },
+  bulkText: { fontFamily: Fonts.semiBold, fontSize: 13, color: Colors.accent },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   input: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: Radius.pill, backgroundColor: Colors.card, paddingHorizontal: 16, color: Colors.text, fontFamily: Fonts.regular, fontSize: 15 },
   addBtn: { minHeight: 44, minWidth: 64, paddingHorizontal: 16, borderRadius: Radius.pill, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center" },
