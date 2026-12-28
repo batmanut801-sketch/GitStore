@@ -22,6 +22,7 @@ import { Fonts } from "@/constants/Typography";
 import { formatCount, formatNumber, timeAgo } from "@/lib/format";
 import { folderLocationLabel } from "@/lib/app-folder";
 import { ALL_BACKUP_PARTS, type BackupParts, exportFullBackup, importFullBackup } from "@/lib/full-backup";
+import { useSourceStore } from "@/store/useSourceStore";
 import { exportCatalogBackup, importCatalogBackup } from "@/lib/catalog-backup";
 import { exportCatalogToHtml } from "@/lib/html-export-import";
 import { logGithubError, normalizeGitHubRepoUrl, parseRepoInput } from "@/lib/github";
@@ -144,6 +145,7 @@ export default function ScannerScreen() {
   const [parts, setParts] = useState<BackupParts>(ALL_BACKUP_PARTS);
   const scanHistoryCount = useAppStore((st) => st.scanHistory.length);
   const archivedCount = useAppStore((st) => st.removedAppIds.length);
+  const sourceCount = useSourceStore((st) => st.sources.length);
   const onFullExport = useCallback(async () => {
     setBackupBusy("export");
     setBackupMsg(null);
@@ -424,6 +426,13 @@ export default function ScannerScreen() {
               <Text style={styles.feedSub}>{archivedCount} cards kept hidden from the catalog</Text>
             </View>
             <Switch testID="backup-part-archived" value={parts.archived} onValueChange={(v) => setParts((p) => ({ ...p, archived: v }))} accessibilityLabel="Include archived apps in backup and restore" />
+          </View>
+          <View style={styles.partRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.partTitle}>Sources</Text>
+              <Text style={styles.feedSub}>{sourceCount} added source{sourceCount === 1 ? "" : "s"} and their apps</Text>
+            </View>
+            <Switch testID="backup-part-sources" value={parts.sources} onValueChange={(v) => setParts((p) => ({ ...p, sources: v }))} accessibilityLabel="Include sources in backup and restore" />
           </View>
         </View>
         <Pressable testID="full-backup-export" onPress={onFullExport} disabled={backupBusy !== null} accessibilityRole="button" style={[styles.primary, { marginTop: 8 }, backupBusy !== null && { opacity: 0.6 }]}>
