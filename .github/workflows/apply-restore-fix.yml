@@ -1,0 +1,36 @@
+name: Apply restore path fix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/apply-restore-fix.patch'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          git apply --whitespace=nowarn .github/apply-restore-fix.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Test restore path and fix source app cards"
+          git push origin HEAD:main
+
+      - name: Clean up patch files
+        run: |
+          set -euo pipefail
+          git rm .github/apply-restore-fix.patch .github/workflows/apply-restore-fix.yml
+          git commit -m "Remove temporary restore fix patch workflow"
+          git push origin HEAD:main
