@@ -87,6 +87,10 @@ const shortHash = (value: string): string => {
 /** Partial file name for one download; kept so the next try can resume. */
 export const partFileName = (fileName: string, url: string): string => `${fileName}.${shortHash(url)}.part`;
 
+/** One saved piece of a multi-piece download; kept so Retry can continue it. */
+export const segmentFileName = (fileName: string, url: string, index: number): string =>
+  `${partFileName(fileName, url)}.${index}`;
+
 const positiveSize = (n: number | undefined): number | undefined =>
   typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
 
@@ -177,7 +181,7 @@ function launch(
   const { patch } = useDownloads.getState();
   void run(id, url, fileName, ctrl, getSettings, meta)
     .catch((error) => {
-      console.error("Download failed", error);
+      if (!ctrl.signal.aborted) console.error("Download failed", error);
       patch(id, errorPatch(ctrl, error));
     })
     .finally(() => controllers.delete(id));
@@ -214,7 +218,7 @@ export function startDownload(
   return id;
 }
 
-/** Starts a failed or cancelled download again. A saved partial file resumes from its last byte. */
+/** Starts a failed or cancelled download again. Saved bytes resume from where they stopped. */
 export function retryDownload(id: string, getSettings: () => DownloadSettings): void {
   const job = useDownloads.getState().jobs.find((j) => j.id === id);
   if (!job || controllers.has(id) || job.status === "starting" || job.status === "downloading") return;
@@ -248,28 +252,115 @@ async function run(
   const pr = await probe(url, ctrl.signal);
   const wanted = Math.max(1, Math.min(MAX_PIECES, Math.floor(getSettings().pieces) || 1));
   const total = pr.total ?? expectedSize ?? null;
-  const part = isWeb ? null : new File(getAppFolder(), partFileName(fileName, url));
-  const target = isWeb ? null : new File(getAppFolder(), fileName);
+  const folder = isWeb ? null : getAppFolder();
+  const part = folder ? new File(folder, partFileName(fileName, url)) : null;
+  const target = folder ? new File(folder, fileName) : null;
+
+  const segmentFile = (index: number): File => {
+    if (!folder) throw new Error("Storage is not available");
+    return new File(folder, segmentFileName(fileName, url, index));
+  };
+  const removeSegments = () => {
+    if (isWeb) return;
+    for (let i = 0; i < MAX_PIECES; i += 1) {
+      try {
+        const f = segmentFile(i);
+        if (f.exists) f.delete();
+      } catch (e) {
+        console.warn("Delete partial piece failed", e);
+      }
+    }
+  };
+
+  // Find pieces saved by an earlier multi-piece try. Each piece file holds bytes from its range start.
+  let savedIndices: number[] = [];
+  if (!isWeb) {
+    for (let i = 0; i < MAX_PIECES; i += 1) {
+      if (segmentFile(i).exists) savedIndices.push(i);
+    }
+  }
+  let segmentRanges: [number, number][] | null = null;
+  let savedBytes = 0;
+  if (savedIndices.length > 0) {
+    const contiguous = savedIndices.every((index, pos) => index === pos);
+    if (!contiguous) {
+      removeSegments();
+      savedIndices = [];
+    } else if (pr.total === null) {
+      throw new Error("Could not get the file size to resume this download.");
+    } else if (!pr.ranges) {
+      // The server no longer sends byte ranges, so saved pieces cannot be continued.
+      removeSegments();
+      savedIndices = [];
+    } else {
+      const candidate = splitRanges(pr.total, savedIndices.length);
+      const fits = candidate.length === savedIndices.length && candidate.every((range, i) => {
+        const length = range[1] - range[0] + 1;
+        const size = segmentFile(i).size;
+        return size >= 0 && size <= length;
+      });
+      if (fits) {
+        segmentRanges = candidate;
+        savedBytes = savedIndices.reduce((sum, i) => sum + segmentFile(i).size, 0);
+      } else {
+        removeSegments();
+        savedIndices = [];
+      }
+    }
+  }
 
   let resumeFrom = 0;
-  if (part && part.exists) {
+  if (segmentRanges) {
+    if (part?.exists) {
+      try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
+    }
+  } else if (part && part.exists) {
     if (pr.ranges && pr.total && part.size > 0 && part.size < pr.total) resumeFrom = part.size;
     else {
       try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
     }
   }
-  const multi = resumeFrom === 0 && pr.ranges && pr.total && wanted > 1 ? splitRanges(pr.total, wanted) : null;
 
-  const attempt = async (ranges: [number, number][] | null, offset: number): Promise<{ received: number; check?: "size" | "sha256"; savedUri?: string }> => {
+  let freshSegments: [number, number][] | null = null;
+  if (!segmentRanges && resumeFrom === 0 && pr.ranges && pr.total && wanted > 1) {
+    freshSegments = splitRanges(pr.total, wanted);
+    removeSegments();
+    for (let i = 0; i < freshSegments.length; i += 1) {
+      const f = segmentFile(i);
+      if (!f.exists) f.create();
+    }
+  }
+  const plan = segmentRanges ?? freshSegments;
+
+  const attempt = async (
+    ranges: [number, number][] | null,
+    offset: number,
+    segmented: boolean,
+  ): Promise<{ received: number; check?: "size" | "sha256"; savedUri?: string }> => {
     // Own controller so a failed piece stops its siblings without looking like a user cancel.
     const inner = new AbortController();
     const onUserAbort = () => inner.abort();
     ctrl.signal.addEventListener("abort", onUserAbort);
     const count = ranges?.length ?? 1;
-    patch(id, { status: "downloading", total, pieces: count, rangeSupported: !!ranges || offset > 0, activePieces: count, received: offset, speed: 0 });
+    let active = count;
+    if (segmented && ranges) {
+      active = ranges.filter((range, i) => {
+        const length = range[1] - range[0] + 1;
+        return segmentFile(i).size < length;
+      }).length;
+    }
+    patch(id, {
+      status: "downloading",
+      total,
+      pieces: count,
+      rangeSupported: segmented || offset > 0,
+      activePieces: active,
+      received: offset,
+      speed: 0,
+    });
 
     let received = offset;
-    let open = count;
+    let open = active;
     const startedAt = Date.now();
     let lastTick = startedAt;
     let lastBytes = offset;
@@ -291,7 +382,7 @@ async function run(
     let handle: ReturnType<File["open"]> | null = null;
     const webChunks: Uint8Array[][] = [];
     try {
-      if (!isWeb && part) {
+      if (!isWeb && part && !segmented) {
         if (offset === 0) {
           if (part.exists) part.delete();
           part.create();
@@ -300,15 +391,53 @@ async function run(
         if (offset > 0) handle.offset = offset;
       }
 
-      const pull = async (index: number, range: [number, number] | null) => {
-        const start = range ? range[0] : offset;
+      const pullSegment = async (index: number, range: [number, number]) => {
+        const seg = segmentFile(index);
+        const length = range[1] - range[0] + 1;
+        const saved = seg.size;
+        if (saved >= length) return;
+        const from = range[0] + saved;
+        const res = await fetch(url, { headers: { Range: `bytes=${from}-${range[1]}` }, signal: inner.signal });
+        if (!res.ok) throw new Error(`Server answered ${res.status}`);
+        if (res.status !== 206) throw new Error("Server ignored the byte range");
+        const cr = res.headers.get("content-range");
+        const first = cr ? Number(cr.replace(/^bytes\s+/i, "").split("-")[0]) : from;
+        if (Number.isFinite(first) && first !== from) throw new Error("Server sent the wrong byte range");
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error("Streaming is not available here");
+        let pos = from;
+        const segHandle = seg.open();
+        try {
+          segHandle.offset = saved;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (inner.signal.aborted) throw new Error("Download stopped");
+            if (done) break;
+            if (!value || value.length === 0) continue;
+            segHandle.offset = pos - range[0];
+            segHandle.writeBytes(value);
+            pos += value.length;
+            received += value.length;
+            report();
+            await throttle();
+            if (inner.signal.aborted) throw new Error("Download stopped");
+          }
+        } finally {
+          try { segHandle.close(); } catch (e) { console.warn("Close failed", e); }
+        }
+        if (pos !== range[1] + 1) throw new Error("Download ended early");
+        if (seg.size !== length) throw new Error("Saved piece size is wrong");
+        open -= 1;
+        patch(id, { activePieces: open });
+      };
+
+      const pullSingle = async () => {
+        const start = offset;
         const headers: Record<string, string> = {};
-        if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
-        else if (offset > 0) headers.Range = `bytes=${offset}-${(pr.total ?? 0) - 1}`;
+        if (offset > 0) headers.Range = `bytes=${offset}-${(pr.total ?? 0) - 1}`;
         const res = await fetch(url, { headers, signal: inner.signal });
         if (!res.ok) throw new Error(`Server answered ${res.status}`);
-        if (range && res.status !== 206) throw new Error("Server ignored the byte range");
-        if (!range && offset > 0) {
+        if (offset > 0) {
           if (res.status !== 206) throw new Error("Server ignored the byte range");
           const cr = res.headers.get("content-range");
           const first = cr ? Number(cr.replace(/^bytes\s+/i, "").split("-")[0]) : offset;
@@ -317,30 +446,32 @@ async function run(
         const reader = res.body?.getReader();
         if (!reader) throw new Error("Streaming is not available here");
         let pos = start;
-        if (isWeb) webChunks[index] = [];
+        if (isWeb) webChunks[0] = [];
         for (;;) {
           const { done, value } = await reader.read();
+          if (inner.signal.aborted) throw new Error("Download stopped");
           if (done) break;
           if (!value || value.length === 0) continue;
           if (handle) {
             handle.offset = pos;
             handle.writeBytes(value);
           } else {
-            webChunks[index].push(value);
+            webChunks[0].push(value);
           }
           pos += value.length;
           received += value.length;
           report();
           await throttle();
+          if (inner.signal.aborted) throw new Error("Download stopped");
         }
-        if (range && pos !== range[1] + 1) throw new Error("Download ended early");
-        if (!range && pr.total && pos !== pr.total) throw new Error("Download ended early");
+        if (pr.total && pos !== pr.total) throw new Error("Download ended early");
         open -= 1;
         patch(id, { activePieces: open });
       };
 
       try {
-        await Promise.all((ranges ?? [null]).map((r, i) => pull(i, r)));
+        if (segmented && ranges) await Promise.all(ranges.map((range, i) => pullSegment(i, range)));
+        else await pullSingle();
       } catch (error) {
         inner.abort();
         throw error;
@@ -349,9 +480,47 @@ async function run(
       try { handle?.close(); } catch (e) { console.warn("Close failed", e); }
       handle = null;
 
+      if (segmented && ranges && !isWeb && part) {
+        // Join finished pieces into the partial file. Pieces stay until the final file is saved.
+        if (part.exists) part.delete();
+        part.create();
+        const out = part.open();
+        let outOffset = 0;
+        try {
+          for (let i = 0; i < ranges.length; i += 1) {
+            const range = ranges[i];
+            const length = range[1] - range[0] + 1;
+            const seg = segmentFile(i);
+            if (seg.size !== length) throw new Error("A download piece is incomplete");
+            const input = seg.open(FileMode.ReadOnly);
+            try {
+              let remaining = seg.size;
+              while (remaining > 0) {
+                const chunk = input.readBytes(Math.min(256 * 1024, remaining));
+                if (!chunk || chunk.length === 0) throw new Error("Could not read a download piece");
+                out.offset = outOffset;
+                out.writeBytes(chunk);
+                outOffset += chunk.length;
+                remaining -= chunk.length;
+              }
+            } finally {
+              try { input.close(); } catch (e) { console.warn("Close failed", e); }
+            }
+          }
+        } catch (error) {
+          try { out.close(); } catch (e) { console.warn("Close failed", e); }
+          try { if (part.exists) part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
+          throw error;
+        }
+        out.close();
+      }
+
       const failCheck = (message: string): never => {
-        if (!isWeb && part?.exists) {
-          try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
+        if (!isWeb) {
+          if (part?.exists) {
+            try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
+          }
+          removeSegments();
         }
         throw new Error(message);
       };
@@ -381,11 +550,12 @@ async function run(
       } else if (expectedSize || pr.total) check = "size";
       if (target.exists) target.delete();
       part.rename(fileName);
+      if (segmented) removeSegments();
       return { received: size, check, savedUri: target.uri };
     } catch (error) {
       try { handle?.close(); } catch (e) { console.warn("Close failed", e); }
-      // A failed segmented part has holes, so it cannot be resumed. Keep single-stream parts.
-      if (part?.exists && ranges) {
+      // Keep single-stream parts and saved pieces. Remove only a half-joined partial file.
+      if (part?.exists && segmented) {
         try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
       }
       throw error;
@@ -395,23 +565,19 @@ async function run(
   };
 
   let result: { received: number; check?: "size" | "sha256"; savedUri?: string };
-  if (resumeFrom > 0) {
+  if (plan) {
+    result = await attempt(plan, savedBytes, true);
+  } else if (resumeFrom > 0) {
     try {
-      result = await attempt(null, resumeFrom);
+      result = await attempt(null, resumeFrom, false);
     } catch (error) {
       if (ctrl.signal.aborted || !part?.exists) throw error;
       console.warn("Resume failed, starting over", error);
       try { part.delete(); } catch (e) { console.warn("Cleanup failed", e); }
-      result = await attempt(null, 0);
+      result = await attempt(null, 0, false);
     }
   } else {
-    try {
-      result = await attempt(multi, 0);
-    } catch (error) {
-      if (ctrl.signal.aborted || !multi) throw error;
-      console.warn("Piece download failed, retrying as one piece", error);
-      result = await attempt(null, 0);
-    }
+    result = await attempt(null, 0, false);
   }
   patch(id, {
     status: "done",
@@ -454,7 +620,7 @@ export async function saveOrShareDownload(uri: string, fileName: string): Promis
   return "";
 }
 
-/** Deletes the downloaded file and any partial file, then removes its entry from the list. */
+/** Deletes the downloaded file and any partial file or saved pieces, then removes its entry from the list. */
 export function deleteDownload(id: string): void {
   const job = useDownloads.getState().jobs.find((j) => j.id === id);
   if (job) {
@@ -473,8 +639,13 @@ export function deleteDownload(id: string): void {
     }
     if (process.env.EXPO_OS !== "web") {
       try {
-        const part = new File(getAppFolder(), partFileName(job.fileName, job.url));
+        const folder = getAppFolder();
+        const part = new File(folder, partFileName(job.fileName, job.url));
         if (part.exists) part.delete();
+        for (let i = 0; i < MAX_PIECES; i += 1) {
+          const seg = new File(folder, segmentFileName(job.fileName, job.url, i));
+          if (seg.exists) seg.delete();
+        }
       } catch (e) {
         console.warn("Delete partial file failed", e);
       }

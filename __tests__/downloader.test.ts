@@ -1,6 +1,6 @@
 jest.mock("expo-file-system", () => ({}));
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
-import { partFileName, splitRanges } from "@/lib/downloader";
+import { partFileName, segmentFileName, splitRanges } from "@/lib/downloader";
 import { Sha256, sha256Hex } from "@/lib/sha256";
 import { customSchemeUrl } from "@/lib/sideload";
 
@@ -27,6 +27,15 @@ test("part file name is stable per URL and safe", () => {
   expect(a).toBe(partFileName("app.ipa", "https://example.com/app.ipa"));
   expect(a).not.toBe(partFileName("app.ipa", "https://example.com/other.ipa"));
   expect(a.startsWith("app.ipa.") && a.endsWith(".part")).toBe(true);
+});
+
+test("piece files have distinct stable names per index", () => {
+  const base = partFileName("app.ipa", "https://example.com/app.ipa");
+  expect(segmentFileName("app.ipa", "https://example.com/app.ipa", 0)).toBe(`${base}.0`);
+  expect(segmentFileName("app.ipa", "https://example.com/app.ipa", 3)).toBe(`${base}.3`);
+  expect(segmentFileName("app.ipa", "https://example.com/app.ipa", 0)).not.toBe(
+    segmentFileName("app.ipa", "https://example.com/app.ipa", 1),
+  );
 });
 test("custom scheme", () => {
   expect(customSchemeUrl("my://x?u={url}", "https://a/b c")).toBe("my://x?u=https%3A%2F%2Fa%2Fb%20c");
