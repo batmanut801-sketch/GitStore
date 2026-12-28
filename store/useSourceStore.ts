@@ -13,6 +13,8 @@ interface SourceState {
   removeSource: (id: string) => void;
   /** Fetches the source's repo.json again and updates its cached apps. */
   refreshSource: (id: string) => Promise<Source>;
+  /** Fetches every saved source again and rebuilds its cards. */
+  refreshAllSources: () => Promise<{ refreshed: number; failed: number }>;
 }
 
 /**
@@ -64,8 +66,17 @@ export const useSourceStore = create<SourceState>()(
         const token = activeToken(useAppStore.getState()) || undefined;
         const updated = await refreshSourceData(existing, token);
         set((s) => ({ sources: s.sources.map((x) => (x.id === id ? updated : x)) }));
-        applySourceToCatalog(updated, true);
+        applySourceToCatalog(updated, false);
         return updated;
+      },
+      refreshAllSources: async () => {
+        const ids = get().sources.map((x) => x.id);
+        const results = await Promise.allSettled(ids.map((id) => get().refreshSource(id)));
+        const failed = results.filter((r) => r.status === "rejected").length;
+        results.forEach((r, i) => {
+          if (r.status === "rejected") console.warn("Source refresh failed", ids[i], r.reason);
+        });
+        return { refreshed: results.length - failed, failed };
       },
     }),
     {
@@ -75,6 +86,9 @@ export const useSourceStore = create<SourceState>()(
     },
   ),
 );
+
+/** Fetches every saved source again and rebuilds its cards. */
+export const refreshAllSources = () => useSourceStore.getState().refreshAllSources();
 
 /** Rebuilds one source's catalog cards and tracked versions in the main store. */
 const applySourceToCatalog = (source: Source, addMissingTracking: boolean): void => {

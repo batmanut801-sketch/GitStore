@@ -820,7 +820,7 @@ export const useAppStore = create<AppState>()(
 
       clearSourceCards: (sourceId) =>
         set((s) => {
-          const ids = new Set(s.apps.filter((a) => a.sourceId === sourceId).map((a) => a.id));
+          const ids = new Set([...s.apps.filter((a) => a.sourceId === sourceId).map((a) => a.id), ...s.removedAppIds.filter((id) => id.startsWith(`source:${sourceId}:`)), ...s.pinnedTopIds.filter((id) => id.startsWith(`source:${sourceId}:`)), ...s.hiddenTopIds.filter((id) => id.startsWith(`source:${sourceId}:`)), ...s.tracked.filter((t) => t.appId.startsWith(`source:${sourceId}:`)).map((t) => t.appId)]);
           if (ids.size === 0) return {};
           const goneReleaseIds = new Set(s.releases.filter((r) => ids.has(r.appId)).map((r) => r.id));
           return {

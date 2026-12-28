@@ -12,7 +12,7 @@ import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { cleanMarkdown, formatDate, timeAgo } from "@/lib/format";
 import type { IndexedApp, IpaRelease, TrackedApp } from "@/store/types";
-import { latestRelease, useAppStore } from "@/store/useAppStore";
+import { latestRelease, useAppStore } from "@/store/useAppStore"; import { refreshAllSources } from "@/store/useSourceStore";
 
 let autoChecked = false;
 
@@ -118,8 +118,8 @@ export default function UpdatesScreen() {
   const check = useCallback(async () => {
     setNotice(null);
     try {
-      const scanned = await runCheck();
-      if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
+      const [scanned, sourcesResult] = await Promise.all([runCheck(), refreshAllSources()]);
+      if (sourcesResult.failed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed, ${sourcesResult.failed} failed.`); else if (sourcesResult.refreshed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed.`); else if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
     } catch (e) {
       console.error("Update scan failed", e);
     }
