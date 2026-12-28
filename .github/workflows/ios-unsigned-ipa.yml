@@ -62,14 +62,20 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
 
-      - name: Set iOS bundle identifier
+      - name: Set iOS bundle identifier, version and build number
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           node -e '
             const fs = require("fs");
+            const run = process.env.RUN_NUMBER;
+            if (!run) throw new Error("RUN_NUMBER is missing");
             const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            cfg.expo = cfg.expo || {};
+            cfg.expo.version = `1.0.${run}`;
             cfg.expo.ios = cfg.expo.ios || {};
             if (!cfg.expo.ios.bundleIdentifier) cfg.expo.ios.bundleIdentifier = "com.webrap.gitstore";
-            cfg.expo.ios.buildNumber = "1";
+            cfg.expo.ios.buildNumber = String(run);
             fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
           '
 

@@ -53,6 +53,8 @@ Run the linter:
 npm run lint
 ```
 
+The **Build unsigned iOS IPA** workflow sets the app version to `1.0.<run_number>` and the build number to `<run_number>` on every build, then uploads `GitStore.ipa` to release `ipa-1`.
+
 ## Log file
 
 GitStore writes a plain text log to `gitstore-log.txt` in its Documents folder. On iPhone, open **Files → On My iPhone → GitStore → gitstore-log.txt** to read or share it. You can also open the **Updates** tab and tap **Share** under **Activity Log** to send the file. The log records app start, update checks, source refreshes, downloads and errors. Logging is on by default. The file keeps the newest lines and stays small (about 128 KB at most). Send this file after a crash or another problem so the cause can be checked.
