@@ -1,4 +1,5 @@
 import { File, FileMode, Paths } from "expo-file-system";
+import { addLog } from "@/lib/activity-log";
 import { getAppFolder } from "@/lib/app-folder";
 import { fetch } from "expo/fetch";
 import { Sha256, sha256Hex } from "@/lib/sha256";
@@ -139,7 +140,13 @@ export const useDownloads = create<JobsState>()(
 
 const controllers = new Map<string, AbortController>();
 
-export const cancelDownload = (id: string): void => controllers.get(id)?.abort();
+export const cancelDownload = (id: string): void => {
+  const controller = controllers.get(id);
+  if (!controller) return;
+  const job = useDownloads.getState().jobs.find((j) => j.id === id);
+  addLog("info", `Download cancelled: ${job?.fileName ?? id}.`);
+  controller.abort();
+};
 
 /** Splits [0,total) into n contiguous inclusive byte ranges. */
 export const splitRanges = (total: number, n: number): [number, number][] => {
@@ -262,7 +269,10 @@ function launch(
   const { patch } = useDownloads.getState();
   void run(id, url, fileName, ctrl, getSettings, meta)
     .catch((error) => {
-      if (!ctrl.signal.aborted) console.error("Download failed", error);
+      if (!ctrl.signal.aborted) {
+        console.error("Download failed", error);
+        addLog("error", `Download failed: ${fileName} — ${error instanceof Error ? error.message : "unknown error"}`);
+      }
       patch(id, errorPatch(ctrl, error));
     })
     .finally(() => controllers.delete(id));
@@ -280,6 +290,7 @@ export function startDownload(
   const fileName = safeFileName(name, url);
   const ctrl = new AbortController();
   controllers.set(id, ctrl);
+  addLog("info", `Download started: ${fileName}.`);
   useDownloads.getState().add({
     id,
     appId,
@@ -303,6 +314,7 @@ export function startDownload(
 export function retryDownload(id: string, getSettings: () => DownloadSettings): void {
   const job = useDownloads.getState().jobs.find((j) => j.id === id);
   if (!job || controllers.has(id) || job.status === "starting" || job.status === "downloading") return;
+  addLog("info", `Download retry: ${job.fileName}.`);
   const ctrl = new AbortController();
   controllers.set(id, ctrl);
   useDownloads.getState().patch(id, {
@@ -669,6 +681,7 @@ async function run(
     savedUri: result.savedUri,
     check: result.check,
   });
+  addLog("ok", `Download finished: ${fileName}${result.check === "sha256" ? " (SHA-256 OK)" : result.check === "size" ? " (size OK)" : ""}.`);
 }
 
 /** Web: saves a finished blob through the browser's download. Native: opens the share sheet for the saved file. */
@@ -732,6 +745,7 @@ export function deleteDownload(id: string): void {
       }
     }
   }
+  if (job) addLog("info", `Download removed: ${job.fileName}.`);
   useDownloads.getState().remove(id);
 }
 

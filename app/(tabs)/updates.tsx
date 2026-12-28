@@ -12,8 +12,9 @@ import { Colors, Radius, SCREEN_PAD } from "@/constants/theme";
 import { Fonts } from "@/constants/Typography";
 import { cleanMarkdown, formatDate, timeAgo } from "@/lib/format";
 import { addLog, clearLog, type LogLevel, useActivityLog } from "@/lib/activity-log";
+import { runUpdateSearch } from "@/lib/update-search";
 import type { IndexedApp, IpaRelease, TrackedApp } from "@/store/types";
-import { latestRelease, useAppStore } from "@/store/useAppStore"; import { refreshAllSources } from "@/store/useSourceStore";
+import { latestRelease, useAppStore } from "@/store/useAppStore";
 
 let autoChecked = false;
 
@@ -73,19 +74,19 @@ const UpdateRow = memo(function UpdateRow({ e, isPending, last, onOpen, onUpdate
   return (
     <SwipeRow id={id} renderRight={renderRight} onUntrack={onUntrack}>
       <View style={[styles.row, !last && styles.div]}>
-        <Pressable style={styles.press} accessibilityRole="button" accessibilityLabel={`Open ${e.app.displayName}`} onPress={open}>
+        <Pressable style={styles.press} accessibilityRole="button" accessibilityLabel={`Open ${String(e.app.displayName || e.app.name || "App")}`} onPress={open}>
           <AppIcon app={e.app} size={60} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.name} numberOfLines={1}>{e.app.displayName}</Text>
+            <Text style={styles.name} numberOfLines={1}>{String(e.app.displayName || e.app.name || "App")}</Text>
             {e.release ? <View style={{ marginVertical: 3 }}><FileTypeBadge type={releaseFileType(e.release)} /></View> : null}
             {isPending ? (
               <>
-                <Text style={styles.ver} numberOfLines={1}>{e.t.currentVersion || "—"} → {e.t.latestVersion}</Text>
-                {e.release ? <Text style={styles.sub} numberOfLines={1}>{e.release.fileSizeFormatted} · {formatDate(e.release.publishedAt)}</Text> : null}
+                <Text style={styles.ver} numberOfLines={1}>{String(e.t.currentVersion || "—")} → {String(e.t.latestVersion || "—")}</Text>
+                {e.release ? <Text style={styles.sub} numberOfLines={1}>{String(e.release.fileSizeFormatted || "Unknown size")} · {formatDate(String(e.release.publishedAt || ""))}</Text> : null}
                 {e.release?.body ? <Text style={styles.sub} numberOfLines={2}>{cleanMarkdown(e.release.body)}</Text> : null}
               </>
             ) : (
-              <Text style={styles.sub} numberOfLines={1}>{e.t.currentVersion || "—"}{e.t.lastCheckedAt ? ` · Scanned · Checked ${timeAgo(e.t.lastCheckedAt)}` : " · Not checked yet"}</Text>
+              <Text style={styles.sub} numberOfLines={1}>{String(e.t.currentVersion || "—")}{e.t.lastCheckedAt ? ` · Scanned · Checked ${timeAgo(String(e.t.lastCheckedAt))}` : " · Not checked yet"}</Text>
             )}
           </View>
         </Pressable>
@@ -114,11 +115,15 @@ export default function UpdatesScreen() {
   const entries = useMemo<Entry[]>(
     () => {
       const seen = new Set<string>();
-      return tracked.flatMap((t) => {
-      if (seen.has(t.appId)) return [];
-      seen.add(t.appId);
-      const app = apps.find((a) => a.id === t.appId);
-      return app ? [{ t, app, release: latestRelease(releases, t.appId) }] : [];
+      const trackedList = Array.isArray(tracked) ? tracked : [];
+      const appList = Array.isArray(apps) ? apps : [];
+      const releaseList = Array.isArray(releases) ? releases : [];
+      const appById = new Map(appList.filter((a) => a && typeof a.id === "string").map((a) => [a.id, a]));
+      return trackedList.flatMap((t) => {
+        if (!t || typeof t !== "object" || typeof t.appId !== "string" || seen.has(t.appId)) return [];
+        seen.add(t.appId);
+        const app = appById.get(t.appId);
+        return app ? [{ t, app, release: latestRelease(releaseList, t.appId) }] : [];
       });
     },
     [tracked, apps, releases],
@@ -134,13 +139,14 @@ export default function UpdatesScreen() {
   const check = useCallback(async () => {
     setNotice(null);
     try {
-      const [scanned, sourcesResult] = await Promise.all([runCheck(), refreshAllSources()]);
-      if (sourcesResult.failed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed, ${sourcesResult.failed} failed.`); else if (sourcesResult.refreshed > 0) setNotice(`${sourcesResult.refreshed} sources refreshed.`); else if (scanned === 0) setNotice("All tracked apps have already been scanned recently (Up to date).");
+      const result = await runUpdateSearch();
+      setNotice(result.notice);
     } catch (e) {
       console.error("Update scan failed", e);
       addLog("error", `Update scan failed: ${e instanceof Error ? e.message : "unknown error"}`);
+      setNotice("Update search failed. Check the log file for details.");
     }
-  }, [runCheck]);
+  }, []);
 
   // Auto-scan only apps never scanned; already-scanned apps never hit GitHub again within 24h.
   useEffect(() => {

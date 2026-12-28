@@ -1,5 +1,6 @@
 export const formatBytes = (bytes: number): string => {
-  const mb = bytes / (1024 * 1024);
+  const safeBytes = typeof bytes === "number" && Number.isFinite(bytes) ? bytes : 0;
+  const mb = safeBytes / (1024 * 1024);
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${mb.toFixed(1)} MB`;
 };
@@ -31,8 +32,8 @@ export const timeAgo = (iso: string | null): string => {
   return `${Math.floor(months / 12)} yr ago`;
 };
 
-export const cleanMarkdown = (body: string): string =>
-  body
+export const cleanMarkdown = (body: unknown): string =>
+  (typeof body === "string" ? body : "")
     .replace(/\r/g, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

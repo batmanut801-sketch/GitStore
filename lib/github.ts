@@ -139,7 +139,13 @@ const ghFetch = async <T>(path: string, explicitToken?: string): Promise<T> => {
     if (res.status === 404) throw new GitHubError("Repository not found on GitHub.", 404);
     throw new GitHubError(`GitHub returned an error (${res.status}).`, res.status);
   }
-  return (await res.json()) as T;
+  try {
+    const data: unknown = await res.json();
+    if (data === null || typeof data !== "object") throw new Error("Unexpected JSON shape");
+    return data as T;
+  } catch {
+    throw new GitHubError("GitHub returned an unreadable response. Try again later.", res.status);
+  }
 };
 
 export const isRateLimitError = (e: unknown): e is GitHubError =>
@@ -265,36 +271,45 @@ const toIpaReleases = async (appId: string, releases: GhRelease[], maxTags = tag
   const out: IpaRelease[] = [];
   const types = getEnabledFileTypes();
   const exts = types.map((t) => fileTypeMeta(t).ext);
+  const list = Array.isArray(releases) ? releases.slice(0, 100) : [];
   let tags = 0;
   let bodyLinks = 0;
-  for (const r of releases) {
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Partial<GhRelease>;
     if (r.draft) continue;
+    const tag = typeof r.tag_name === "string" && r.tag_name.trim() ? r.tag_name.trim().slice(0, 200) : "";
+    if (!tag) continue;
+    const body = typeof r.body === "string" ? r.body.slice(0, 50_000) : "";
+    const releaseUrl = typeof r.html_url === "string" ? r.html_url : "";
+    const publishedAt = typeof r.published_at === "string" && r.published_at ? r.published_at : typeof r.created_at === "string" && r.created_at ? r.created_at : new Date(0).toISOString();
+    const assets = Array.isArray(r.assets) ? r.assets.slice(0, 200).filter((a): a is GhAsset => !!a && typeof a === "object" && typeof a.name === "string" && typeof a.browser_download_url === "string" && typeof a.size === "number" && Number.isFinite(a.size)) : [];
     let found = false;
     const seenUrls = new Set<string>();
     for (const type of types) {
-      const asset = r.assets.find((a) => fileTypeFromName(a.name) === type && a.size > 0);
+      const asset = assets.find((a) => fileTypeFromName(a.name) === type && a.size > 0 && /^https?:\/\//i.test(a.browser_download_url));
       if (!asset) continue;
       found = true;
       seenUrls.add(asset.browser_download_url);
       out.push({
-        id: releaseId(appId, r.tag_name, type),
+        id: releaseId(appId, tag, type),
         appId,
-        versionTag: r.tag_name,
-        ipaName: asset.name,
+        versionTag: tag,
+        ipaName: asset.name.slice(0, 300),
         ipaUrl: asset.browser_download_url,
         fileType: type,
         prerelease: r.prerelease === true,
-        releaseUrl: r.html_url,
-        fileSizeBytes: asset.size,
-        fileSizeFormatted: formatBytes(asset.size),
-        downloadCount: asset.download_count,
-        publishedAt: r.published_at ?? r.created_at,
-        body: r.body ?? "",
-        sha256: asset.digest?.replace(/^sha256:/, "") ?? "",
+        releaseUrl,
+        fileSizeBytes: Math.floor(asset.size),
+        fileSizeFormatted: formatBytes(Math.floor(asset.size)),
+        downloadCount: typeof asset.download_count === "number" && Number.isFinite(asset.download_count) ? asset.download_count : 0,
+        publishedAt,
+        body,
+        sha256: typeof asset.digest === "string" ? asset.digest.replace(/^sha256:/, "") : "",
       });
     }
-    if (!found && bodyLinks < MAX_BODY_LINKS_PER_REPO) {
-      for (const link of extractFileLinks(r.body, exts)) {
+    if (!found && body && bodyLinks < MAX_BODY_LINKS_PER_REPO) {
+      for (const link of extractFileLinks(body, exts)) {
         if (seenUrls.has(link.url) || bodyLinks >= MAX_BODY_LINKS_PER_REPO) continue;
         const type = fileTypeFromName(link.name);
         if (!type) continue;
@@ -305,19 +320,19 @@ const toIpaReleases = async (appId: string, releases: GhRelease[], maxTags = tag
         found = true;
         seenUrls.add(link.url);
         out.push({
-          id: releaseId(appId, r.tag_name, type),
+          id: releaseId(appId, tag, type),
           appId,
-          versionTag: r.tag_name,
-          ipaName: link.name,
+          versionTag: tag,
+          ipaName: link.name.slice(0, 300),
           ipaUrl: link.url,
           fileType: type,
           prerelease: r.prerelease === true,
-          releaseUrl: r.html_url,
+          releaseUrl,
           fileSizeBytes: size,
           fileSizeFormatted: formatBytes(size),
           downloadCount: 0,
-          publishedAt: r.published_at ?? r.created_at,
-          body: r.body ?? "",
+          publishedAt,
+          body,
           sha256: "",
         });
         break;
@@ -336,10 +351,11 @@ export const scanRepository = async (
   queryHint = "",
 ): Promise<ScanItem> => {
   const repo = repoHint ?? (await ghFetch<GhRepo>(`/repos/${fullName}`, token));
-  const releases = await ghFetchCached<GhRelease[]>(`/repos/${repo.full_name}/releases?per_page=${releaseDepth}`, token);
-  const bodyHit = (r: GhRelease) => extractFileLinks(r.body, getEnabledFileTypes().map((t) => fileTypeMeta(t).ext)).length > 0;
-  const ipaReleases = releases.filter((r) => !r.draft && (r.assets.some((a) => fileTypeFromName(a.name) !== null && a.size > 0) || bodyHit(r)));
-  const app = buildApp(repo, queryHint, ipaReleases[0]?.body ?? releases[0]?.body ?? "", releases.slice(0, 10).map((r) => r.body ?? "").join("\n"));
+  const rawReleases = await ghFetchCached<GhRelease[]>(`/repos/${repo.full_name}/releases?per_page=${releaseDepth}`, token);
+  const releases = Array.isArray(rawReleases) ? rawReleases.filter((r): r is GhRelease => !!r && typeof r === "object") : [];
+  const bodyHit = (r: GhRelease) => typeof r.body === "string" && extractFileLinks(r.body, getEnabledFileTypes().map((t) => fileTypeMeta(t).ext)).length > 0;
+  const ipaReleases = releases.filter((r) => !r.draft && ((Array.isArray(r.assets) && r.assets.some((a) => !!a && typeof a === "object" && fileTypeFromName(a.name) !== null && a.size > 0)) || bodyHit(r)));
+  const app = buildApp(repo, queryHint, ipaReleases[0]?.body ?? releases[0]?.body ?? "", releases.slice(0, 10).map((r) => (typeof r.body === "string" ? r.body : "")).join("\n"));
   const icon = await findRepoIcon(repo.full_name);
   if (icon) app.iconUrl = icon;
   return { app, releases: await toIpaReleases(app.id, releases) };
@@ -350,11 +366,11 @@ export const TOPIC_PAGE_SIZE = 30;
 
 export const searchTopic = async (topic: string, token?: string, page = 1): Promise<GhRepo[]> => {
   const q = encodeURIComponent(`topic:${topic}`);
-  const res = await ghFetchCached<{ items: GhRepo[] }>(
+  const res = await ghFetchCached<{ items?: GhRepo[] }>(
     `/search/repositories?q=${q}&sort=stars&order=desc&per_page=${TOPIC_PAGE_SIZE}&page=${page}`,
     token,
   );
-  return res.items;
+  return res && Array.isArray(res.items) ? res.items.filter((r): r is GhRepo => !!r && typeof r === "object" && typeof r.full_name === "string") : [];
 };
 
 export const SEARCH_PAGE_SIZE = 15;
@@ -378,11 +394,13 @@ export const searchRepositories = async (
   const clean = term.trim().replace(/[^\w\s.+#-]/g, " ").trim();
   const base = mode === "topic" ? `topic:${clean.replace(/\s+/g, "-")}` : `${clean} in:name,description,topics,readme`;
   const query = minStars > 0 ? `${base} stars:>=${Math.floor(minStars)}` : base;
-  const res = await ghFetchCached<{ items: GhRepo[]; total_count: number }>(
+  const res = await ghFetchCached<{ items?: GhRepo[]; total_count?: number }>(
     `/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=${SEARCH_PAGE_SIZE}&page=${page}`,
     token,
   );
-  return { items: res.items, hasMore: res.items.length > 0 && page < Math.min(MAX_SEARCH_PAGES, Math.ceil(res.total_count / SEARCH_PAGE_SIZE)) };
+  const items = res && Array.isArray(res.items) ? res.items.filter((r): r is GhRepo => !!r && typeof r === "object" && typeof r.full_name === "string") : [];
+  const total = typeof res?.total_count === "number" && Number.isFinite(res.total_count) ? res.total_count : items.length;
+  return { items, hasMore: items.length > 0 && page < Math.min(MAX_SEARCH_PAGES, Math.ceil(total / SEARCH_PAGE_SIZE)) };
 };
 
 export type { GhRepo };
@@ -428,29 +446,37 @@ const fetchIpaReleasesApi = async (
   token?: string,
   options?: FetchReleasesOptions,
 ): Promise<IpaRelease[]> => {
-  const perPage = Math.min(100, Math.max(1, Math.floor(options?.releasesPerPage ?? releaseDepth)));
-  const releases = await ghFetchCached<GhRelease[]>(`/repos/${fullName}/releases?per_page=${perPage}`, token);
-  return await toIpaReleases(appId, releases, options?.maxTags);
+  if (typeof fullName !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(fullName.trim())) throw new Error("This app has no valid GitHub repository.");
+  const perPage = Math.min(100, Math.max(1, Math.floor(options?.releasesPerPage ?? releaseDepth) || 10));
+  const releases = await ghFetchCached<unknown>(`/repos/${fullName}/releases?per_page=${perPage}`, token);
+  if (!Array.isArray(releases)) throw new Error("GitHub returned an unexpected release list.");
+  return await toIpaReleases(appId, releases as GhRelease[], options?.maxTags);
 };
 
-const versionParts = (tag: string): number[] => (tag.match(/\d+/g) ?? []).map(Number);
+const versionParts = (tag: unknown): number[] => (String(tag ?? "").match(/\d+/g) ?? []).map(Number);
 
 /** True when a release is newer than the stored one: higher version, or same version published later. */
 export const isNewerRelease = (
   latest: { versionTag: string; publishedAt: string },
   current: { version: string; publishedAt?: string },
 ): boolean => {
-  if (latest.versionTag === current.version) return false;
-  const a = versionParts(latest.versionTag);
-  const b = versionParts(current.version);
+  const latestTag = typeof latest?.versionTag === "string" ? latest.versionTag : String(latest?.versionTag ?? "");
+  const currentTag = typeof current?.version === "string" ? current.version : String(current?.version ?? "");
+  if (latestTag === currentTag) return false;
+  const a = versionParts(latestTag);
+  const b = versionParts(currentTag);
   if (a.length > 0 && b.length > 0) {
     for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
       const diff = (a[i] ?? 0) - (b[i] ?? 0);
       if (diff !== 0) return diff > 0;
     }
   }
-  if (!current.publishedAt) return true;
-  return new Date(latest.publishedAt).getTime() > new Date(current.publishedAt).getTime();
+  if (!current?.publishedAt) return true;
+  const latestTime = Date.parse(typeof latest?.publishedAt === "string" ? latest.publishedAt : "");
+  const currentTime = Date.parse(typeof current.publishedAt === "string" ? current.publishedAt : "");
+  if (!Number.isFinite(latestTime)) return false;
+  if (!Number.isFinite(currentTime)) return true;
+  return latestTime > currentTime;
 };
 
 /**

@@ -41,6 +41,10 @@ export default function RootLayout() {
   const [loaded, error] = useFonts(FontMap);
 
   useEffect(() => {
+    addLog("info", "GitStore started.");
+  }, []);
+
+  useEffect(() => {
     if (loaded || error) SplashScreen.hideAsync();
   }, [loaded, error]);
 

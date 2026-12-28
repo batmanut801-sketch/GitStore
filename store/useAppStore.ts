@@ -253,12 +253,27 @@ export const failureHistoryStatus = (error: unknown): ScannedLinkEntry["status"]
 const SCAN_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const autoTrack = (tracked: TrackedApp[], apps: IndexedApp[], releases: IpaRelease[]): TrackedApp[] => {
-  const known = new Set(tracked.map((t) => t.appId));
+  const safeTracked = Array.isArray(tracked) ? tracked.filter((t) => t && typeof t === "object" && typeof t.appId === "string" && t.appId) : [];
+  const seen = new Set<string>();
+  const cleanTracked: TrackedApp[] = [];
+  for (const t of safeTracked) {
+    if (seen.has(t.appId)) continue;
+    seen.add(t.appId);
+    cleanTracked.push({
+      ...t,
+      currentVersion: typeof t.currentVersion === "string" ? t.currentVersion : "",
+      latestVersion: typeof t.latestVersion === "string" ? t.latestVersion : typeof t.currentVersion === "string" ? t.currentVersion : "",
+      hasUpdate: t.hasUpdate === true,
+      trackedAt: typeof t.trackedAt === "string" ? t.trackedAt : new Date().toISOString(),
+    });
+  }
+  const safeApps = Array.isArray(apps) ? apps.filter((a) => a && typeof a === "object" && typeof a.id === "string" && !a.sourceId) : [];
+  const safeReleases = Array.isArray(releases) ? releases.filter((r) => r && typeof r === "object" && typeof r.appId === "string") : [];
   // Source cards have their own versions page, so GitHub update checks skip them.
-  const missing = apps.filter((a) => !known.has(a.id) && !a.sourceId);
-  if (missing.length === 0) return tracked;
+  const missing = safeApps.filter((a) => !seen.has(a.id));
+  if (missing.length === 0) return cleanTracked;
   const byApp = new Map<string, IpaRelease[]>();
-  for (const r of releases) {
+  for (const r of safeReleases) {
     const list = byApp.get(r.appId);
     if (list) list.push(r);
     else byApp.set(r.appId, [r]);
@@ -269,14 +284,14 @@ const autoTrack = (tracked: TrackedApp[], apps: IndexedApp[], releases: IpaRelea
     if (!latest) continue;
     added.push({
       appId: app.id,
-      currentVersion: latest.versionTag,
-      latestVersion: latest.versionTag,
+      currentVersion: typeof latest.versionTag === "string" ? latest.versionTag : "",
+      latestVersion: typeof latest.versionTag === "string" ? latest.versionTag : "",
       hasUpdate: false,
       trackedAt: new Date().toISOString(),
-      currentPublishedAt: latest.publishedAt,
+      currentPublishedAt: typeof latest.publishedAt === "string" ? latest.publishedAt : undefined,
     });
   }
-  return added.length > 0 ? [...tracked, ...added] : tracked;
+  return added.length > 0 ? [...cleanTracked, ...added] : cleanTracked;
 };
 
 /** Keeps one entry per app id (and per repo) in O(N); duplicates fold into the first, keeping catalog membership. */
@@ -479,18 +494,34 @@ const mergeScan = (state: AppState, rawItems: ScanItem[], forceAdd = false, cate
 };
 
 const latestOf = (list: IpaRelease[] | undefined): IpaRelease | undefined => {
-  if (!list || list.length === 0) return undefined;
-  const real = list.some((r) => !r.synthetic) ? list.filter((r) => !r.synthetic) : list;
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const valid = list.filter((r) => r && typeof r === "object");
+  if (valid.length === 0) return undefined;
+  const real = valid.some((r) => !r.synthetic) ? valid.filter((r) => !r.synthetic) : valid;
   let best = real[0];
-  for (const r of real) if (new Date(r.publishedAt).getTime() > new Date(best.publishedAt).getTime()) best = r;
+  let bestTime = Date.parse(typeof best.publishedAt === "string" ? best.publishedAt : "");
+  if (!Number.isFinite(bestTime)) bestTime = -Infinity;
+  for (const r of real) {
+    const time = Date.parse(typeof r.publishedAt === "string" ? r.publishedAt : "");
+    if (Number.isFinite(time) && time > bestTime) {
+      best = r;
+      bestTime = time;
+    }
+  }
   return best;
 };
 
-export const latestRelease = (releases: IpaRelease[], appId: string, filter: FileTypeFilter = "all", hideBeta = false): IpaRelease | undefined =>
-  releases
-    .filter((r) => r.appId === appId && matchesFilter(r, filter) && !(hideBeta && isPrerelease(r)))
-    .filter((r, _i, all) => !r.synthetic || all.every((x) => x.synthetic))
-    .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())[0];
+export const latestRelease = (releases: IpaRelease[], appId: string, filter: FileTypeFilter = "all", hideBeta = false): IpaRelease | undefined => {
+  if (!Array.isArray(releases) || typeof appId !== "string") return undefined;
+  const matching = releases.filter((r) => r && typeof r === "object" && r.appId === appId && matchesFilter(r, filter) && !(hideBeta && isPrerelease(r)));
+  const real = matching.filter((r, _i, all) => !r.synthetic || all.every((x) => x.synthetic));
+  real.sort((a, b) => {
+    const at = Date.parse(typeof a.publishedAt === "string" ? a.publishedAt : "");
+    const bt = Date.parse(typeof b.publishedAt === "string" ? b.publishedAt : "");
+    return (Number.isFinite(bt) ? bt : 0) - (Number.isFinite(at) ? at : 0);
+  });
+  return real[0];
+};
 
 export const DEFAULT_SUGGESTED_SEARCHES = ["Manga", "Aidoku", "Delta", "UTM", "TrollStore", "AltStore", "Sideloading", "GBA"];
 
@@ -511,7 +542,7 @@ const recordHistoryBatch = (s: AppState, entries: Omit<ScannedLinkEntry, "id" | 
 const SCAN_CONCURRENCY = 6;
 
 /** Update checks run at once. Each check reads only the newest releases of one repo. */
-const UPDATE_CONCURRENCY = 8;
+const UPDATE_CONCURRENCY = 4;
 
 /** Results are applied and saved together in groups of this size, not once per app. */
 const UPDATE_BATCH = 8;
@@ -805,7 +836,9 @@ export const useAppStore = create<AppState>()(
       resetSuggestedSearches: () => set({ customSuggestedSearches: [] }),
 
       setSourceCards: (source) => {
-        const removed = new Set(get().removedAppIds);
+        if (!source || typeof source !== "object" || typeof source.id !== "string") return;
+        const current = get();
+        const removed = new Set(Array.isArray(current.removedAppIds) ? current.removedAppIds : []);
         const made = sourceCardsFor(source);
         const keepApps = made.apps.filter((a) => !removed.has(a.id));
         const keepIds = new Set(keepApps.map((a) => a.id));
@@ -813,15 +846,20 @@ export const useAppStore = create<AppState>()(
         const keepReleaseIds = new Set(keepReleases.map((r) => r.id));
         const droppedCardIds = made.apps.filter((a) => !keepIds.has(a.id)).map((a) => a.id);
         set((s) => {
-          const oldIds = new Set(s.apps.filter((a) => a.sourceId === source.id).map((a) => a.id));
+          const apps = Array.isArray(s.apps) ? s.apps : [];
+          const releases = Array.isArray(s.releases) ? s.releases : [];
+          const tracked = Array.isArray(s.tracked) ? s.tracked : [];
+          const pinned = Array.isArray(s.pinnedTopIds) ? s.pinnedTopIds : [];
+          const hidden = Array.isArray(s.hiddenTopIds) ? s.hiddenTopIds : [];
+          const oldIds = new Set(apps.filter((a) => a && a.sourceId === source.id).map((a) => a.id));
           const dropIds = new Set([...oldIds, ...droppedCardIds]);
           const stale = (id: string) => oldIds.has(id) && !keepIds.has(id);
           return {
-            apps: [...keepApps, ...s.apps.filter((a) => a.sourceId !== source.id && !keepIds.has(a.id))],
-            releases: [...keepReleases, ...s.releases.filter((r) => !dropIds.has(r.appId) && !keepReleaseIds.has(r.id))],
-            tracked: s.tracked.filter((t) => !stale(t.appId)),
-            pinnedTopIds: s.pinnedTopIds.filter((id) => !stale(id)),
-            hiddenTopIds: s.hiddenTopIds.filter((id) => !stale(id)),
+            apps: [...keepApps, ...apps.filter((a) => a && a.sourceId !== source.id && !keepIds.has(a.id))],
+            releases: [...keepReleases, ...releases.filter((r) => r && !dropIds.has(r.appId) && !keepReleaseIds.has(r.id))],
+            tracked: tracked.filter((t) => t && !stale(t.appId)),
+            pinnedTopIds: pinned.filter((id) => !stale(id)),
+            hiddenTopIds: hidden.filter((id) => !stale(id)),
           };
         });
       },
@@ -1012,12 +1050,15 @@ export const useAppStore = create<AppState>()(
       checkUpdates: async () => {
         if (get().checkingUpdates) return 0;
         const token = activeToken(get()) || undefined;
-        const all = autoTrack(get().tracked, get().apps, get().releases);
+        const state = get();
+        const safeApps = Array.isArray(state.apps) ? state.apps.filter((a) => a && typeof a === "object" && typeof a.id === "string") : [];
+        const safeReleases = Array.isArray(state.releases) ? state.releases.filter((r) => r && typeof r === "object" && typeof r.appId === "string") : [];
+        const all = autoTrack(state.tracked, safeApps, safeReleases);
         const now = Date.now();
-        const sourceCardIds = new Set(get().apps.filter((a) => a.sourceId).map((a) => a.id));
+        const sourceCardIds = new Set(safeApps.filter((a) => a.sourceId).map((a) => a.id));
         const targets = all.filter((t) => {
-          if (sourceCardIds.has(t.appId)) return false;
-          const last = t.lastCheckedAt ? Date.parse(t.lastCheckedAt) : Number.NaN;
+          if (!t || typeof t.appId !== "string" || sourceCardIds.has(t.appId)) return false;
+          const last = typeof t.lastCheckedAt === "string" && t.lastCheckedAt ? Date.parse(t.lastCheckedAt) : Number.NaN;
           return Number.isNaN(last) || now - last >= SCAN_COOLDOWN_MS || last > now;
         });
         if (targets.length === 0) {
@@ -1026,7 +1067,7 @@ export const useAppStore = create<AppState>()(
           return 0;
         }
         const startedAt = Date.now();
-        const appById = new Map(get().apps.map((a) => [a.id, a]));
+        const appById = new Map(safeApps.map((a) => [a.id, a]));
         set({ checkingUpdates: true, updatesError: null, tracked: all, checkProgress: { done: 0, total: targets.length } });
         addLog("info", `Update scan started for ${targets.length} tracked apps.`);
         let failure: string | null = null;
@@ -1049,38 +1090,47 @@ export const useAppStore = create<AppState>()(
         const apply = (batch: Outcome[]): void => {
           if (batch.length === 0) return;
           set((s) => {
-            const withRels = batch.filter((o) => o.rels);
-            let releases = s.releases;
+            const withRels = batch.filter((o) => Array.isArray(o.rels));
+            let releases = Array.isArray(s.releases) ? s.releases.filter((r) => r && typeof r === "object" && typeof r.id === "string") : [];
             if (withRels.length > 0) {
-              releases = [...s.releases];
+              releases = [...releases];
+              const indexById = new Map(releases.map((r, i) => [r.id, i]));
               for (const o of withRels) {
                 for (const r of o.rels ?? []) {
-                  const i = releases.findIndex((x) => x.id === r.id);
-                  if (i >= 0) releases[i] = r;
-                  else releases.push(r);
+                  if (!r || typeof r !== "object" || typeof r.id !== "string") continue;
+                  const i = indexById.get(r.id);
+                  if (i !== undefined) releases[i] = r;
+                  else {
+                    indexById.set(r.id, releases.length);
+                    releases.push(r);
+                  }
                 }
               }
             }
             const byApp = new Map<string, Outcome>();
             for (const o of batch) byApp.set(o.appId, o);
-            const tracked = s.tracked.map((x) => {
+            const tracked = (Array.isArray(s.tracked) ? s.tracked : []).filter((x) => x && typeof x === "object" && typeof x.appId === "string").map((x) => {
               const o = byApp.get(x.appId);
               // A rate limit or token problem leaves the app unchecked, so the next scan tries it again.
               if (!o || o.rateLimited) return x;
-              if (!o.rels) return { ...x, lastCheckedAt: o.checkedAt };
+              if (!Array.isArray(o.rels)) return { ...x, lastCheckedAt: o.checkedAt };
               const latest = latestRelease(releases, x.appId);
               if (!latest) return { ...x, lastCheckedAt: o.checkedAt };
+              const currentVersion = typeof x.currentVersion === "string" ? x.currentVersion : "";
               return {
                 ...x,
-                latestVersion: latest.versionTag,
-                hasUpdate: isNewerRelease(latest, { version: x.currentVersion, publishedAt: x.currentPublishedAt }),
+                currentVersion,
+                latestVersion: typeof latest.versionTag === "string" ? latest.versionTag : currentVersion,
+                hasUpdate: isNewerRelease(latest, { version: currentVersion, publishedAt: x.currentPublishedAt }),
                 lastCheckedAt: o.checkedAt,
               };
             });
+            const total = Number.isFinite(s.checkProgress?.total) ? s.checkProgress.total : 0;
+            const doneNow = Number.isFinite(s.checkProgress?.done) ? s.checkProgress.done : 0;
             return {
               releases,
               tracked,
-              checkProgress: { ...s.checkProgress, done: Math.min(s.checkProgress.total, s.checkProgress.done + batch.length) },
+              checkProgress: { done: Math.min(total, doneNow + batch.length), total },
             };
           });
           const state = get();
@@ -1116,13 +1166,17 @@ export const useAppStore = create<AppState>()(
               pending.push({ appId: t.appId, repo: t.appId, checkedAt, error: "app not found in catalog" });
               failed += 1;
               done += 1;
+            } else if (typeof app.repo !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(app.repo.trim())) {
+              pending.push({ appId: t.appId, repo: typeof app.repo === "string" && app.repo ? app.repo : t.appId, checkedAt, error: "invalid repository name" });
+              failed += 1;
+              done += 1;
             } else {
               try {
-                const rels = await fetchIpaReleases(app.repo, app.id, token, {
+                const rels = await fetchIpaReleases(app.repo.trim(), app.id, token, {
                   maxTags: 1,
                   releasesPerPage: UPDATE_RELEASES_PER_PAGE,
                 });
-                pending.push({ appId: t.appId, repo: app.repo, rels, checkedAt });
+                pending.push({ appId: t.appId, repo: app.repo, rels: Array.isArray(rels) ? rels : [], checkedAt });
                 done += 1;
               } catch (error) {
                 const message = error instanceof Error ? error.message : "unknown error";
@@ -1212,37 +1266,88 @@ export const useAppStore = create<AppState>()(
         hidePrereleases: s.hidePrereleases,
       }),
       merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<AppState>;
-        const savedTypes = Array.isArray(saved.fileTypes) ? saved.fileTypes : [...DEFAULT_FILE_TYPES];
+        const saved = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<AppState>;
+        const strArray = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : []);
+        const rawTypes = strArray(saved.fileTypes);
+        const savedTypes = rawTypes.length > 0 ? rawTypes : [...DEFAULT_FILE_TYPES];
         setEnabledFileTypes(savedTypes);
         setReleaseDepth(clampDepth(saved.scanDepth ?? DEFAULT_DEPTH).releasesPerRepo);
-        const custom = saved.customCategories ?? [];
-        const apps = (saved.apps ?? current.apps).map((a) => ({ ...a, category: normalizeCategory(a.category, custom) }));
-        const savedApps = saved.apps ?? [];
-        const removedIds = new Set(saved.removedAppIds ?? []);
+        const custom = strArray(saved.customCategories);
+        const rawApps = Array.isArray(saved.apps) ? saved.apps : current.apps;
+        const apps: IndexedApp[] = (Array.isArray(rawApps) ? rawApps : [])
+          .filter((a): a is IndexedApp => !!a && typeof a === "object")
+          .map((a) => ({
+            ...a,
+            id: typeof a.id === "string" ? a.id : "",
+            name: typeof a.name === "string" ? a.name : "",
+            displayName: typeof a.displayName === "string" ? a.displayName : typeof a.name === "string" ? a.name : "",
+            tagline: typeof a.tagline === "string" ? a.tagline : "",
+            repo: typeof a.repo === "string" ? a.repo : "",
+            category: normalizeCategory(typeof a.category === "string" ? a.category : "", custom),
+            stars: typeof a.stars === "number" && Number.isFinite(a.stars) ? a.stars : 0,
+            iconUrl: typeof a.iconUrl === "string" ? a.iconUrl : "",
+            iconColors: Array.isArray(a.iconColors) && a.iconColors.length >= 2 && typeof a.iconColors[0] === "string" && typeof a.iconColors[1] === "string" ? [a.iconColors[0], a.iconColors[1]] as [string, string] : ["#5E5CE6", "#0A84FF"],
+            glyph: typeof a.glyph === "string" ? a.glyph : "cube",
+            description: typeof a.description === "string" ? a.description : "",
+            isFeatured: a.isFeatured === true,
+            rank: typeof a.rank === "number" && Number.isFinite(a.rank) ? a.rank : 0,
+            license: typeof a.license === "string" ? a.license : "",
+            minIos: typeof a.minIos === "string" ? a.minIos : "",
+            inCatalog: a.inCatalog === true,
+            sourceId: typeof a.sourceId === "string" ? a.sourceId : undefined,
+            sourceAppId: typeof a.sourceAppId === "string" ? a.sourceAppId : undefined,
+          }));
+        const savedApps = Array.isArray(saved.apps) ? saved.apps.filter((a) => a && typeof a === "object" && typeof a.id === "string") : [];
+        const removedIds = new Set(strArray(saved.removedAppIds));
         const missingManga = SEED_APPS.filter((a) => SEED_MANGA_IDS.includes(a.id) && !removedIds.has(a.id) && !savedApps.some((x) => x.id === a.id));
         if (missingManga.length > 0) apps.push(...missingManga);
+        const rawReleases = Array.isArray(saved.releases) ? saved.releases : current.releases;
+        const safeReleases: IpaRelease[] = (Array.isArray(rawReleases) ? rawReleases : [])
+          .filter((r): r is IpaRelease => !!r && typeof r === "object" && typeof r.id === "string" && typeof r.appId === "string")
+          .map((r) => ({
+            ...r,
+            versionTag: typeof r.versionTag === "string" ? r.versionTag : "",
+            ipaName: typeof r.ipaName === "string" ? r.ipaName : "",
+            ipaUrl: typeof r.ipaUrl === "string" ? r.ipaUrl : "",
+            releaseUrl: typeof r.releaseUrl === "string" ? r.releaseUrl : "",
+            fileSizeBytes: typeof r.fileSizeBytes === "number" && Number.isFinite(r.fileSizeBytes) ? r.fileSizeBytes : 0,
+            fileSizeFormatted: typeof r.fileSizeFormatted === "string" ? r.fileSizeFormatted : "0.0 MB",
+            downloadCount: typeof r.downloadCount === "number" && Number.isFinite(r.downloadCount) ? r.downloadCount : 0,
+            publishedAt: typeof r.publishedAt === "string" ? r.publishedAt : "",
+            body: typeof r.body === "string" ? r.body : "",
+            sha256: typeof r.sha256 === "string" ? r.sha256 : "",
+          }));
         const allReleases = [
-          ...(saved.releases ?? current.releases),
+          ...safeReleases,
           ...createSeedReleases().filter(
-            (r) => SEED_MANGA_IDS.includes(r.appId) && !removedIds.has(r.appId) && !(saved.releases ?? []).some((x) => x.id === r.id),
+            (r) => SEED_MANGA_IDS.includes(r.appId) && !removedIds.has(r.appId) && !safeReleases.some((x) => x.id === r.id),
           ),
         ];
         const isClip = (id: string) => id.toLowerCase().split("@")[0] === "clip-app-clip";
-        const noClip = apps.filter((a) => !isClip(a.id) && a.repo.toLowerCase() !== "clip-app/clip");
+        const noClip = apps.filter((a) => a.id && !isClip(a.id) && a.repo.toLowerCase() !== "clip-app/clip");
         const noClipIds = new Set(noClip.map((a) => a.id));
         const clipFreeReleases = allReleases.filter((r) => noClipIds.has(r.appId));
-        const clean = purgeInvalid(dedupeApps(noClip), clipFreeReleases, saved.tracked ?? current.tracked, saved.discovered ?? []);
+        const clean = purgeInvalid(dedupeApps(noClip), clipFreeReleases, Array.isArray(saved.tracked) ? saved.tracked : current.tracked, strArray(saved.discovered));
+        const pinned = strArray(saved.pinnedTopIds);
+        const hidden = strArray(saved.hiddenTopIds);
+        const fileTypeFilter = typeof saved.fileTypeFilter === "string" ? saved.fileTypeFilter : "all";
         return {
           ...current,
           ...saved,
           openWith: sanitizeOpenPreference(saved.openWith),
           openWithByApp: sanitizeOpenWithByApp(saved.openWithByApp),
           fileTypes: savedTypes,
-          fileTypeFilter: saved.fileTypeFilter && saved.fileTypeFilter !== "all" && !savedTypes.includes(saved.fileTypeFilter) ? "all" : (saved.fileTypeFilter ?? "all"),
+          fileTypeFilter: fileTypeFilter !== "all" && !savedTypes.includes(fileTypeFilter) ? "all" : fileTypeFilter,
           apps: clean.apps,
           releases: clean.releases,
           discovered: clean.discovered,
+          removedAppIds: strArray(saved.removedAppIds),
+          pinnedTopIds: pinned,
+          hiddenTopIds: hidden,
+          customCategories: custom,
+          customSuggestedSearches: strArray(saved.customSuggestedSearches),
+          customTopics: strArray(saved.customTopics),
+          scanHistory: Array.isArray(saved.scanHistory) ? saved.scanHistory.filter((e) => e && typeof e === "object" && typeof e.normalizedRepo === "string") : current.scanHistory,
           tracked: autoTrack(clean.tracked, clean.apps, clean.releases),
         };
       },

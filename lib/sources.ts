@@ -1,9 +1,33 @@
 import { parseRepoInput } from "@/lib/github";
-import { parseSourceJson } from "@/lib/source-parse";
+import { parseSourceJson, sanitizeSourceApps, sanitizeSavedSources } from "@/lib/source-parse";
 import type { Source } from "@/store/types";
 
 const RAW = "https://raw.githubusercontent.com";
 const API = "https://api.github.com";
+const SOURCE_TIMEOUT_MS = 20_000;
+/** A repo.json larger than this is refused so a huge source cannot run the app out of memory. */
+export const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
+
+const fetchWithTimeout = async (url: string, init?: RequestInit): Promise<Response> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SOURCE_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const readTextLimited = async (res: Response): Promise<string> => {
+  const length = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(length) && length > MAX_SOURCE_BYTES) throw new Error("This repo.json file is too large.");
+  const body = await res.text();
+  if (typeof body !== "string") throw new Error("The source returned an empty response.");
+  if (body.length > MAX_SOURCE_BYTES) throw new Error("This repo.json file is too large.");
+  return body;
+};
+
+export { sanitizeSavedSources };
 
 /** Places checked for a repo.json when a GitHub repository is added by hand. */
 export const SOURCE_PATHS = ["repo.json", "docs/repo.json", "altstore/repo.json", ".github/repo.json"] as const;
@@ -28,7 +52,7 @@ async function githubApi<T>(path: string, token?: string): Promise<T> {
   if (key) headers.Authorization = `Bearer ${key}`;
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, { headers });
+    res = await fetchWithTimeout(`${API}${path}`, { headers });
   } catch (error) {
     console.warn("GitHub request failed", error instanceof Error ? error.message : "network error");
     throw new Error("Could not reach GitHub. Check your connection.");
@@ -45,36 +69,54 @@ async function githubApi<T>(path: string, token?: string): Promise<T> {
     if (res.status === 404) throw new Error("Repository not found on GitHub.");
     throw new Error(`GitHub returned an error (${res.status}).`);
   }
-  return (await res.json()) as T;
+  try {
+    const data: unknown = await res.json();
+    if (data === null || (typeof data !== "object" && typeof data !== "string")) throw new Error("empty response");
+    return data as T;
+  } catch {
+    throw new Error("GitHub returned an unreadable response. Try again later.");
+  }
 }
 
 /** Fetches text from a URL and reports a clear error for HTTP failures or a dead network. */
 async function fetchSourceText(url: string): Promise<string> {
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) throw new Error("This source has no valid repo.json link.");
   let res: Response;
   try {
-    res = await fetch(url, { headers: { Accept: "application/json, text/plain, */*" } });
+    res = await fetchWithTimeout(url, { headers: { Accept: "application/json, text/plain, */*" } });
   } catch (error) {
+    const timedOut = error instanceof Error && /abort/i.test(error.name || error.message);
     console.warn("Source fetch failed", error instanceof Error ? error.message : "network error");
-    throw new Error("Could not reach the source URL. Check your connection and the link.");
+    throw new Error(timedOut ? "The source did not answer in time." : "Could not reach the source URL. Check your connection and the link.");
   }
-  if (!res.ok) {
-    if (res.status === 404) throw new Error(`repo.json was not found at ${url}.`);
-    throw new Error(`Could not load repo.json (HTTP ${res.status}).`);
+  if (!res || !res.ok) {
+    const status = res?.status ?? 0;
+    if (status === 404) throw new Error(`repo.json was not found at ${url}.`);
+    throw new Error(`Could not load repo.json (HTTP ${status}).`);
   }
-  return res.text();
+  try {
+    return await readTextLimited(res);
+  } catch (error) {
+    if (error instanceof Error && error.message === "This repo.json file is too large.") throw error;
+    throw new Error("Could not read repo.json from the source.");
+  }
 }
 
 /** Like fetchSourceText, but a 404 returns null so other candidate paths can be tried. */
 async function tryFetchRaw(url: string): Promise<string | null> {
   let res: Response;
   try {
-    res = await fetch(url);
+    res = await fetchWithTimeout(url);
   } catch (error) {
     console.warn("Source probe failed", error instanceof Error ? error.message : "network error");
     throw new Error("Could not reach GitHub. Check your connection.");
   }
-  if (!res.ok) return null;
-  return res.text();
+  if (!res || !res.ok) return null;
+  try {
+    return await readTextLimited(res);
+  } catch {
+    return null;
+  }
 }
 
 /** True for a direct repo.json link (raw.githubusercontent.com or any https URL ending in .json). */
@@ -140,14 +182,16 @@ export const resolveGitHubSource = async (fullName: string, token?: string): Pro
   const slash = fullName.indexOf("/");
   const ownerInput = fullName.slice(0, slash);
   const repoInput = fullName.slice(slash + 1);
-  const repoInfo = await githubApi<RepoInfo>(
+  const repoInfoRaw = await githubApi<RepoInfo>(
     `/repos/${encodeURIComponent(ownerInput)}/${encodeURIComponent(repoInput)}`,
     token,
   );
-  const owner = repoInfo.owner?.login || ownerInput;
-  const repo = repoInfo.name || repoInput;
+  const repoInfo: RepoInfo = repoInfoRaw && typeof repoInfoRaw === "object" ? repoInfoRaw : {};
+  const owner = typeof repoInfo.owner?.login === "string" && repoInfo.owner.login.trim() ? repoInfo.owner.login.trim() : ownerInput;
+  const repo = typeof repoInfo.name === "string" && repoInfo.name.trim() ? repoInfo.name.trim() : repoInput;
+  if (!owner || !repo) throw new Error("Enter a GitHub repository like owner/repo.");
   const canonical = `${owner}/${repo}`;
-  const branches = Array.from(new Set([repoInfo.default_branch || "main", "main", "master"]));
+  const branches = Array.from(new Set([typeof repoInfo.default_branch === "string" && repoInfo.default_branch.trim() ? repoInfo.default_branch.trim() : "main", "main", "master"]));
 
   let jsonURL = "";
   let text: string | null = null;
@@ -172,8 +216,9 @@ export const resolveGitHubSource = async (fullName: string, token?: string): Pro
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branches[0])}?recursive=1`,
         token,
       );
-      const files = (tree.tree ?? [])
-        .filter((e) => e.type === "blob" && typeof e.path === "string" && /(^|\/)repo\.json$/i.test(e.path))
+      const entries = tree && typeof tree === "object" && Array.isArray(tree.tree) ? tree.tree.slice(0, 100_000) : [];
+      const files = entries
+        .filter((e) => e && typeof e === "object" && e.type === "blob" && typeof e.path === "string" && /(^|\/)repo\.json$/i.test(e.path))
         .map((e) => e.path as string)
         .sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length);
       treeHit = files[0] ?? null;
@@ -235,18 +280,35 @@ export const resolveSourceInput = async (raw: string, token?: string): Promise<S
 
 /** Re-reads a saved source's repo.json and returns the updated copy. */
 export const refreshSourceData = async (source: Source, token?: string): Promise<Source> => {
+  const clean: Source = sanitizeSavedSources([source])[0] ?? {
+    id: typeof source?.id === "string" && source.id ? source.id : "source-unknown",
+    name: typeof source?.name === "string" && source.name ? source.name : "Source",
+    owner: typeof source?.owner === "string" ? source.owner : "",
+    repo: typeof source?.repo === "string" ? source.repo : "",
+    input: typeof source?.input === "string" ? source.input : "",
+    jsonURL: typeof source?.jsonURL === "string" ? source.jsonURL : "",
+    apps: sanitizeSourceApps(source?.apps),
+    addedAt: nowIso(),
+    lastRefreshedAt: nowIso(),
+  };
   try {
-    const parsed = parseSourceJson(await fetchSourceText(source.jsonURL));
+    if (!clean.jsonURL || !/^https?:\/\//i.test(clean.jsonURL)) throw new Error("This source has no valid repo.json link.");
+    const parsed = parseSourceJson(await fetchSourceText(clean.jsonURL));
     return {
-      ...source,
-      name: parsed.name || source.name,
+      ...clean,
+      name: parsed.name || clean.name,
       apps: parsed.apps,
       lastRefreshedAt: nowIso(),
     };
   } catch (error) {
     // A GitHub source may have moved its repo.json; resolve it again by repository.
-    if (source.repo && source.input && !isDirectSourceUrl(source.input)) {
-      return resolveGitHubSource(source.repo, token);
+    if (clean.repo && clean.input && !isDirectSourceUrl(clean.input)) {
+      try {
+        return await resolveGitHubSource(clean.repo, token);
+      } catch (fallbackError) {
+        if (error instanceof Error && /too large|did not answer in time/i.test(error.message)) throw error;
+        throw fallbackError;
+      }
     }
     throw error;
   }
@@ -283,7 +345,8 @@ export const searchSourceRepositories = async (term: string, token?: string): Pr
           `/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=15`,
           token,
         );
-        return { items: res.items ?? [], error: null as Error | null };
+        const items = res && typeof res === "object" && Array.isArray(res.items) ? res.items.slice(0, 30).filter((r): r is SearchRepo => !!r && typeof r === "object" && typeof r.full_name === "string") : [];
+        return { items, error: null as Error | null };
       } catch (error) {
         console.warn("Source search failed", error instanceof Error ? error.message : "error");
         return { items: [] as SearchRepo[], error: error instanceof Error ? error : new Error("GitHub search failed.") };
@@ -297,14 +360,16 @@ export const searchSourceRepositories = async (term: string, token?: string): Pr
   }
   const byName = new Map<string, SourceSearchResult>();
   for (const repo of pages.flat()) {
-    if (!repo?.full_name || byName.has(repo.full_name)) continue;
-    byName.set(repo.full_name, {
-      fullName: repo.full_name,
-      name: repo.name,
-      owner: repo.owner?.login ?? repo.full_name.split("/")[0],
-      description: repo.description?.trim() || "",
-      stars: repo.stargazers_count ?? 0,
-      url: repo.html_url || `https://github.com/${repo.full_name}`,
+    if (!repo?.full_name || typeof repo.full_name !== "string" || byName.has(repo.full_name)) continue;
+    const fullName = repo.full_name;
+    const stars = typeof repo.stargazers_count === "number" && Number.isFinite(repo.stargazers_count) ? repo.stargazers_count : 0;
+    byName.set(fullName, {
+      fullName,
+      name: typeof repo.name === "string" && repo.name ? repo.name : fullName.split("/")[1] || fullName,
+      owner: typeof repo.owner?.login === "string" && repo.owner.login ? repo.owner.login : fullName.split("/")[0],
+      description: typeof repo.description === "string" ? repo.description.trim() : "",
+      stars,
+      url: typeof repo.html_url === "string" && repo.html_url ? repo.html_url : `https://github.com/${fullName}`,
     });
   }
   return [...byName.values()].sort((a, b) => b.stars - a.stars).slice(0, 30);
