@@ -67,7 +67,6 @@ GitStore writes a plain text log to `gitstore-log.txt` in its Documents folder. 
 - `store/` – Zustand app store, seed data and device storage
 - `__tests__/` – Jest tests
 - `assets/` – App icons, images and design art
-- `user_uploads/` – Screenshots from the project
 - `vendor/` – Vendored package files
 
 ## Support
